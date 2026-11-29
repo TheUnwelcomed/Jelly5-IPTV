@@ -112,6 +112,8 @@ static int late_skip_applies(void)
 /* Keyframes handed to the decoder: a silent hardware decoder that has not
  * been given one yet is waiting, not broken. */
 volatile long long video_keys_sent = 0;
+/* JELLY5_HWWATCH_V2: ...and refused. One that refuses them is not waiting. */
+volatile long long video_keys_refused = 0;
 double video_fps = 60.0;
 int    video_decode_ready = 0;
 int    video_decode_done = 0;
@@ -869,6 +871,8 @@ int decode_next_video_frame(void)
         }
 
         /* send_ret < 0 — fatal for this packet. */
+        if (video_video_pending_pkt->flags & AV_PKT_FLAG_KEY)
+            video_keys_refused++;   /* JELLY5_HWWATCH_V2: the player's watchdog reads it */
         note_vdec_result(1);
         if (g_pb_decode_fatal)
             return 0;
@@ -953,6 +957,7 @@ double evo_pb_av_s(void)
 }
 double evo_pb_video_clock_s(void)   { return video_clock_seconds; }
 long long evo_pb_video_keys_sent(void) { return video_keys_sent; }
+long long evo_pb_video_keys_refused(void) { return video_keys_refused; }   /* JELLY5_HWWATCH_V2 */
 long long evo_pb_video_late_skips(void) { return video_late_skips; }   /* JELLY5_AVLATE_V1 */
 void evo_pb_reset_late_skips(void) { video_late_skips = 0; }            /* JELLY5_AVLATE_V5 */
 double evo_pb_video_fps(void)       { return video_fps; }

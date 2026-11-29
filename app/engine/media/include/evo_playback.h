@@ -48,6 +48,7 @@ int evo_pb_late_skip_off(void);        /* 1 when the skip does not act on the st
 void   evo_pb_set_av_offset(double seconds);  /* Jelly5: audio delay, s (>0: sound arrives late) */
 double evo_pb_video_clock_s(void);    /* raw video presentation clock (s)    */
 long long evo_pb_video_keys_sent(void); /* keyframes handed to the decoder */
+long long evo_pb_video_keys_refused(void); /* JELLY5_HWWATCH_V2: keyframes the decoder refused */
 long long evo_pb_video_late_skips(void); /* JELLY5_AVLATE_V1: pictures skipped as late */
 void evo_pb_reset_late_skips(void);     /* JELLY5_AVLATE_V5: a new stream counts from 0 */
 double evo_pb_video_fps(void);        /* 0 until a stream is open            */

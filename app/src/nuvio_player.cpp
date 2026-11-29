@@ -431,6 +431,7 @@ struct Session {
     int wd_frames = -1;
     int wd_consumed = 0;
     long long wd_keys = 0;            /* keyframes handed over when the watch began */
+    long long wd_keys_refused = 0;    /* ...and refused (JELLY5_HWWATCH_V2) */
         double vq_empty_since = 0;        /* underrun watch */
     int rebuffers = 0;
     double last_rebuffer_at = -1e9;
@@ -1528,18 +1529,31 @@ extern "C" void nuvio_player_run(const char *json)
                     s.wd_consumed = consumed;
                     s.wd_since = now;
                     s.wd_keys = evo_pb_video_keys_sent();
+                    s.wd_keys_refused = evo_pb_video_keys_refused();
                 }
                 /* A decoder given no keyframe since its last picture is waiting, not
                  * silent: a reconnect lands in the middle of a GOP, and on a feed that
                  * keeps pausing the next keyframe can be more than 6 s away (each
                  * reopen restarted the channel from zero for the viewer). So 6 s counts
                  * only after a keyframe went in; 20 s, for a stream that never marks
-                 * its keyframes, reopens regardless. */
+                 * its keyframes, reopens regardless.
+                 * JELLY5_HWWATCH_V2: a decoder that refuses keyframes is not waiting
+                 * for one. Refused, a keyframe is not "handed over", so it never
+                 * started the 6 s: on Live TV (2026-11-29, 1080p60 H.264) the hardware
+                 * decoder refused every packet from where a reconnect had spliced the
+                 * stream, and the picture stood for the full 20 s while the player
+                 * rebuffered 11 times. Two refused keyframes and 2 s without a picture
+                 * reopen it; the software decoder played on through 8 more splices. */
+                const bool keys_refused = evo_pb_video_keys_refused() >= s.wd_keys_refused + 2;
                 if (!g_vdec_force_ffmpeg && evo_pb_active_backend() == EVO_VDEC_BACKEND_NATIVE &&
                     (evo_pb_decode_fatal() ||
-                     (watch && now - s.wd_since > 6.0 && consumed - s.wd_consumed > 36 &&
-                      (evo_pb_video_keys_sent() > s.wd_keys || now - s.wd_since > 20.0)))) {
-                    reopen_software(s, evo_pb_decode_fatal() ? "gave up" : "returns no pictures");
+                     (watch && consumed - s.wd_consumed > 36 &&
+                      ((keys_refused && now - s.wd_since > 2.0) ||
+                       (now - s.wd_since > 6.0 &&
+                        (evo_pb_video_keys_sent() > s.wd_keys || now - s.wd_since > 20.0)))))) {
+                    reopen_software(s, evo_pb_decode_fatal() ? "gave up"
+                                       : keys_refused        ? "refuses keyframes"
+                                                             : "returns no pictures");
                     continue;
                 }
             }
