@@ -16,6 +16,12 @@
  * tenths of a second behind the sound and stay there (measured on Live TV:
  * 0.43 s for 18 minutes after a reconnect, 0.4 to 0.9 s after rebuffers).
  *
+ * Where (JELLY5_AVLATE_V4): live streams only, the caller decides
+ * (late_skip_applies in evo_playback.c). That is where a picture settles
+ * behind the sound and stays; films and episodes, and the slow decoders they
+ * can bring (AV1 on the CPU, heavy 4K), are never skipped. Rule 3 stays for a
+ * live channel a decoder cannot keep up with.
+ *
  * A catch-up runs from its first skipped picture until the picture is back
  * with the sound. The rules:
  *  1. A picture more than EVO_LATE_SKIP_S behind the sound is skipped, at most

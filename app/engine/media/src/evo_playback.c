@@ -52,6 +52,7 @@ extern int                 playback_profile;
 /* Start-of-stream pre-buffer hold - see the note in Bridge.cpp. */
 extern volatile int        pb_prebuffer_hold;
 extern volatile int        pb_scrub_hold;
+extern int                 nuvio_stream_live;   /* evo_stream_io.c: the player opened a Live TV channel */
 extern struct SwsContext  *play_sws;
 extern AVFormatContext    *play_fmt;
 
@@ -90,6 +91,22 @@ static evo_late_skip g_late_skip = {
 #define EVO_LATE_SKIP_OFF_PATH "/data/evoplayer/jelly5-lateskip-off"
 static int g_late_skip_off = 0;
 #endif
+
+/* JELLY5_AVLATE_V4: the skip is for live TV. A channel's picture settles
+ * behind the sound after a reconnect, a rebuffer or a provider's pause, and
+ * nothing else brings it back. A film or an episode is not like that, and a
+ * decoder that cannot keep up (AV1 on the CPU, heavy 4K) is a film's case. So
+ * the skip acts only on a stream the player opened as live (nuvio_stream_live:
+ * Jellyfin's IsInfiniteStream or a LiveStreamId; a recording still being made
+ * plays as a title, so it is not live here). */
+static int late_skip_applies(void)
+{
+#ifdef JELLY5_AVDIAG
+    if (g_late_skip_off)   /* JELLY5_AVDIAG_V1: the A/B switch */
+        return 0;
+#endif
+    return nuvio_stream_live != 0;
+}
 /* Keyframes handed to the decoder: a silent hardware decoder that has not
  * been given one yet is waiting, not broken. */
 volatile long long video_keys_sent = 0;
@@ -686,12 +703,10 @@ int decode_next_video_frame(void)
                  * shown and the next one is decoded at once, until the picture
                  * is back with the sound. When a picture counts as late, and
                  * when skipping stands down because it cannot gain on the sound
-                 * (a decoder that cannot keep up), is in evo_late_skip.h.
+                 * (a decoder that cannot keep up), is in evo_late_skip.h. Live
+                 * streams only (late_skip_applies, V4).
                  */
-#ifdef JELLY5_AVDIAG
-                if (!g_late_skip_off)   /* JELLY5_AVDIAG_V1: the A/B switch */
-#endif
-                {
+                if (late_skip_applies()) {
                     static const char *const why_said[] = {
                         "", " - cut short by a pause or a hold", " - cut short by a jump in the sound's timestamps",
                     };
