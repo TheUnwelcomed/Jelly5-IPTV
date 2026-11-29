@@ -1,6 +1,6 @@
 # What this fork carries
 
-Jelly5's `main` (https://github.com/02dnot/jelly5, 3d9e9db, 2026-11-26) plus two changes made for live TV
+Jelly5 0.9.0 (https://github.com/02dnot/jelly5, ff78946, 2026-11-29) plus two changes made for live TV
 over a Jellyfin server on a slow path (130 ms, a few Mbit/s of headroom), each with its measurement in the
 commit message:
 
@@ -15,7 +15,7 @@ diagnostic log is opt-in at build time and not meant for a release build.
 
 ## In Jelly5 now
 
-Five of the seven changes this fork carried on Jelly5 0.7.0 went into Jelly5 on 2026-11-26, with
+Five of the seven changes this fork carried on Jelly5 0.7.0 went into Jelly5 on 2026-11-26 (released in 0.8.0), with
 TheUnwelcomed as their author and plain comments in place of the tags. The code is the same; Jelly5 added
 one limit to the watchdog.
 
@@ -49,8 +49,21 @@ FTP). What to read in it:
 - `picture 0.40 s behind the sound, but pictures come at 0.8x - 8 frame(s) skipped, no skipping for 5 s`:
   a stand-down.
 - In the line every 5 s: `av=`, the picture minus the sound as the player reads them (negative: the
-  picture is behind), and `lateskip=`, the pictures skipped so far.
+  picture is behind), and `lateskip=`, the pictures skipped so far (`lateskip=0(off)` while the switch
+  below has the skip off).
+- `late-picture skip on` or `OFF for this stream`: at every open and seek, which way the switch is.
 
+**The switch.** In the diagnostic build only, the skip is off while a file named `jelly5-lateskip-off`
+is in `/data/evoplayer` (an empty file will do: put it there or delete it over FTP). It is read at each
+open and seek, so stopping the channel and starting it again is enough; no new install. A normal build
+has no switch.
+
+0. **Proof that it is needed**: the same reconnect with the skip off and on. Put `jelly5-lateskip-off`
+   in `/data/evoplayer`, start a channel, cut the console's network for about 10 s, let it come back,
+   and watch it for two minutes. Expected with the skip off: `av=` settles around −0.3 to −0.5 and stays
+   there (the 18 minutes of 2026-10-18), the lips visibly late. Then delete the file, start the channel
+   again, and do the same: test 1. If `av=` comes back to about 0 with the skip off too, this build
+   does not need the skip on this path, and the log of that run is what to keep.
 1. **A reconnect on Live TV**, what the skip is for. Play a channel, cut the console's network for about
    10 s, let it come back. Pass: a catch-up line within about a second of the picture returning,
    then `lateskip=` stays flat, `av=` stays near 0 and the lips match. Fail: `av=` stuck

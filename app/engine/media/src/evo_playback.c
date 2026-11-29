@@ -82,6 +82,14 @@ static evo_late_skip g_late_skip = {
     .late_since = -1.0, .last_step = -1.0, .pts0 = INT64_MIN,
     .quiet_s = EVO_LATE_SKIP_QUIET_S, .shift_mark = -1,
 };
+#ifdef JELLY5_AVDIAG
+/* JELLY5_AVDIAG_V1: an A/B test of the late-picture skip on the console without
+ * another build. While this file exists (any content: put it there or take it
+ * away over FTP) the skip is off; read at each open and seek. The log says
+ * which, and the line every 5 s shows lateskip=...(off). */
+#define EVO_LATE_SKIP_OFF_PATH "/data/evoplayer/jelly5-lateskip-off"
+static int g_late_skip_off = 0;
+#endif
 /* Keyframes handed to the decoder: a silent hardware decoder that has not
  * been given one yet is waiting, not broken. */
 volatile long long video_keys_sent = 0;
@@ -604,6 +612,16 @@ int decode_next_video_frame(void)
                      * (both put first_video_pts_seconds back to -1) - what the
                      * late-picture skip read on the old timeline is void. */
                     evo_late_skip_reset(&g_late_skip);
+#ifdef JELLY5_AVDIAG
+                    {
+                        FILE *off = fopen(EVO_LATE_SKIP_OFF_PATH, "rb");
+                        g_late_skip_off = off != NULL;
+                        if (off)
+                            fclose(off);
+                        evo_bt("nuvio: late-picture skip %s", g_late_skip_off
+                               ? "OFF for this stream (" EVO_LATE_SKIP_OFF_PATH " is there)" : "on");
+                    }
+#endif
                 }
             }
 
@@ -670,6 +688,9 @@ int decode_next_video_frame(void)
                  * when skipping stands down because it cannot gain on the sound
                  * (a decoder that cannot keep up), is in evo_late_skip.h.
                  */
+#ifdef JELLY5_AVDIAG
+                if (!g_late_skip_off)   /* JELLY5_AVDIAG_V1: the A/B switch */
+#endif
                 {
                     static const char *const why_said[] = {
                         "", " - cut short by a pause or a hold", " - cut short by a jump in the sound's timestamps",
@@ -891,6 +912,16 @@ double evo_pb_audio_clock_s(void)   { return (double)audio_clock_seconds; }
 double evo_pb_audio_clock_shift_s(void) { return (double)audio_clock_shift / 48000.0; }   /* JELLY5_AVDIAG_V1 */
 /* JELLY5_AVDIAG_V1: video_rel - audio_rel of decode_next_video_frame(). The raw clocks do
  * not compare: the picture's is its timestamp, the sound's starts from 0 at an open or seek. */
+/* JELLY5_AVDIAG_V1: 1 while the A/B switch has the late-picture skip off. */
+int evo_pb_late_skip_off(void)
+{
+#ifdef JELLY5_AVDIAG
+    return g_late_skip_off;
+#else
+    return 0;
+#endif
+}
+
 double evo_pb_av_s(void)
 {
     if (first_video_pts_seconds < 0.0)

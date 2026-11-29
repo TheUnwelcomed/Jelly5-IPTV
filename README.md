@@ -10,7 +10,7 @@
   <img alt="Emby" src="https://img.shields.io/badge/Emby-client-52b54b">
   <img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-555">
   <img alt="Status: early" src="https://img.shields.io/badge/status-early%20release-c06">
-  <img alt="Fork of Jelly5 0.8.0+" src="https://img.shields.io/badge/fork%20of-Jelly5%200.8.0%2B-7b5cd6">
+  <img alt="Fork of Jelly5 0.9.0" src="https://img.shields.io/badge/fork%20of-Jelly5%200.9.0-7b5cd6">
 </p>
 
 <p align="center">
@@ -38,16 +38,16 @@ Jelly5 brings your Jellyfin or Emby library to the PS5 as a real app: a fast, sh
 
 ## What's different from Jelly5
 
-Jelly5's `main` of 2026-11-26 (after 0.8.0) plus two changes, both in the player and its media engine. Each is marked in the code with its tag, and each commit message carries the measurement behind it.
+Jelly5 0.9.0 (2026-11-29) plus two changes, both in the player and its media engine. Each is marked in the code with its tag, and each commit message carries the measurement behind it.
 
 | Tag | What it changes | What it fixed, as measured |
 | --- | --- | --- |
 | `JELLY5_AVLATE_V1/V2/V3` | A picture that has been more than 0.15 s behind the sound for 0.35 s is skipped and the next decoded at once. V3: two in a row, then one shown (the picture on screen is the decoder's own memory, and a longer run overwrote it); the skipping stands down when the pictures cannot come faster than the sound plays (a decoder that cannot keep up, such as AV1 on the CPU) for 5 s, then longer each time; it waits while a jump in the sound's timestamps has not been heard yet; it starts over after a seek or a pause; and the presentation clock moves with the picture when a run ends, so what was gained is kept. | After a reconnect the picture stayed 0.4 s behind the sound for the next 18 minutes (−0.4 to −0.9 s after rebuffers); nothing else in Jelly5 brings it back. V2's 0.35-s hold stops false skips on 60 fps channels, whose sound clock moves in steps. V3 answers what Jelly5 left V1/V2 out for (1 picture in 13 with a slow decoder; no reset on a seek) and what a review of it found since, each checked in a model of the player (`app/tests/host/lateskip.sh`). **V3 has not been run on a console yet:** [the test](IPTV-PATCHES.md#console-test-for-v3). |
-| `JELLY5_AVDIAG_V1` | Opt-in diagnostic build (`JELLY5_AVDIAG=1 scripts/build.sh`): the engine's log on the console at `/data/evoplayer/jelly5-diag.log`, every 5 s with the console's clock, both media clocks and the offset between them as the player reads it, the late skips so far, and every starvation. | Not for a release build: the file grows while the app runs (~100 KB an hour). It is how the clock problems above were read from the player's side. |
+| `JELLY5_AVDIAG_V1` | Opt-in diagnostic build (`JELLY5_AVDIAG=1 scripts/build.sh`): the engine's log on the console at `/data/evoplayer/jelly5-diag.log`, every 5 s with the console's clock, both media clocks and the offset between them as the player reads it, the late skips so far, and every starvation. A file `jelly5-lateskip-off` in `/data/evoplayer` switches the late-picture skip off while it is there, for an A/B test without a second install. | Not for a release build: the file grows while the app runs (~100 KB an hour). It is how the clock problems above were read from the player's side. |
 
 ### Already in Jelly5
 
-Measured and fixed here first, then taken into Jelly5 on 2026-11-26 with TheUnwelcomed as their author. Jelly5's code is the same, with plain comments in place of the tags. Times are from the tests on the author's setup, 2026-10-17 → 10-19.
+Measured and fixed here first, then taken into Jelly5 on 2026-11-26 with TheUnwelcomed as their author, and released in 0.8.0. Jelly5's code is the same, with plain comments in place of the tags. Times are from the tests on the author's setup, 2026-10-17 → 10-19.
 
 | Tag | What it changes | What it fixed, as measured |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ The same work fixed what the server sends, in that stack and not in this app: ti
 
 ### Install
 
-1. Get the app's zip and unzip it. Inside is a folder called `PPSA99505`. **This fork has no release download yet:** build it (see [Building](#building)) to get these Live TV changes. Upstream's [releases](https://github.com/02dnot/Jelly5/releases), up to 0.8.0, have none of them.
+1. Get the app's zip and unzip it. Inside is a folder called `PPSA99505`. **This fork has no release download yet:** build it (see [Building](#building)) to get these Live TV changes. Upstream's [releases](https://github.com/02dnot/Jelly5/releases) have five of them from 0.8.0 on; none has the late-picture skip.
 2. Start the jailbreak with ShadowMount+ (and your FTP server, if you use FTP).
 3. Upload the `PPSA99505` folder to `/data/homebrew/` on the console, so that `/data/homebrew/PPSA99505/eboot.bin` exists. Create `/data/homebrew` first if it isn't there.
 4. After a moment, ShadowMount+ adds a **Jelly5** tile under *Media* on the home screen. If it doesn't, run your payloads again, or reboot and jailbreak again.
@@ -255,7 +255,7 @@ scripts/build.sh --release                  # → build/app/Jelly5-<version>.zip
 
 On macOS, run the build with Homebrew's bash: `"$(brew --prefix)/bin/bash" scripts/build.sh`.
 
-This fork's changes are on `main`, on Jelly5's `main` of 2026-11-26. The first versions, all seven on Jelly5 0.7.0, stay on the `iptv-live-tv` branch. `JELLY5_AVDIAG=1 scripts/build.sh` makes the diagnostic build described above (not for everyday use).
+This fork's changes are on `main`, on Jelly5 0.9.0. The first versions, all seven on Jelly5 0.7.0, stay on the `iptv-live-tv` branch. `JELLY5_AVDIAG=1 scripts/build.sh` makes the diagnostic build described above (not for everyday use).
 
 A plain `scripts/build.sh` is a development build: it reads the git-ignored `.env.local` (`JF_URL`, `PS5_HOST`, …), uses `JF_URL` as the default server, and sends a debug log over UDP to the build machine (`scripts/log.sh`). `scripts/deploy.py` uploads it to the console over FTP.
 
