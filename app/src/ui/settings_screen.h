@@ -26,7 +26,9 @@ public:
         ThemeMusic,
         SkipIntro, SkipOutro, SkipRecap, SkipPreview, SkipCommercial,   /* "Hopp over": in segments::Type order */
         SeerrOn, SeerrUrl, SeerrAuth, SeerrAccount, SeerrImages, SeerrTest,
-        AppLanguage, HomePosters, Refresh, VrAuto, VrAmbilight, VrSoftness, Updates, Together, ServerInfo, About, RowCount
+        AppLanguage, HomePosters, Refresh, VrAuto, VrAmbilight, VrSoftness, Updates, Together, ServerInfo,
+        DiagLog, LateSkip, DiagMark, DiagClear,   /* Jelly5-IPTV: "Diagnostikk", a diagnostic build only */
+        About, RowCount
     };
     explicit SettingsScreen(jf::Client &client) : m_client(client) {}
     ~SettingsScreen() override;   /* the keyboard's callback points here */
@@ -51,6 +53,8 @@ private:
     std::string m_seerr_email;       /* a local Seerr account: the e-mail, then the password */
     bool m_want_password = false;
     bool m_signout_armed = false;    /* Seerr's account row: the first ✕ asks, the second signs out */
+    int m_marks = 0;                 /* Jelly5-IPTV: marks put in the diagnostic log */
+    int m_cleared = 0;               /* Jelly5-IPTV: the log was just emptied (1), or could not be (-1) */
 
     jf::Client &m_client;
     int m_row = 0;

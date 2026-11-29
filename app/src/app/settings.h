@@ -48,7 +48,9 @@ struct Local {
     bool hdmi_bitstream = false; /* Dolby Digital (Plus) and DTS to the TV/receiver undecoded (jelly5_bitstream) */
     bool theme_music = true;     /* a title's theme song, quietly, on its page */
     bool ask_version = false;    /* Play on the page of a title with several versions: the list of them first (off: the best plays) */
-    bool check_updates = false;  /* opt-in: ask GitHub for a newer release at start */     /* the display at 120 Hz when it can (smoother menus, 24p without judder) */
+    bool check_updates = false;  /* opt-in: ask GitHub for a newer release at start */
+    bool diag_log = true;        /* Jelly5-IPTV, diagnostic builds: the log in /data/evoplayer (Diagnostikk) */
+    int late_skip_mode = 1;      /* Jelly5-IPTV, diagnostic builds: the late-picture skip, 0 off, 1 live TV only, 2 every stream */     /* the display at 120 Hz when it can (smoother menus, 24p without judder) */
 };
 
 /* Innstillinger: Buffer, in seconds. */

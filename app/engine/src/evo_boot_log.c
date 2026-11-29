@@ -58,6 +58,13 @@ static char   g_boot[BL_BOOT_CAP];
 static size_t g_boot_len;
 static int    g_dropped;
 static FILE  *g_fp;
+#ifdef JELLY5_AVDIAG
+/* JELLY5_AVDIAG_V2: the diagnostic log is switched in Settings (Diagnostikk);
+ * on until the settings are read at start. Off, the file is not opened and no
+ * line is queued for it; lines from before it opens wait in g_boot, as at boot. */
+static volatile int       g_diag_on = 1;
+static volatile long long g_diag_bytes;   /* the file's size as written; valid while g_fp */
+#endif
 
 static pthread_mutex_t g_q_lock  = PTHREAD_MUTEX_INITIALIZER;  /* the queue */
 static pthread_mutex_t g_io_lock = PTHREAD_MUTEX_INITIALIZER;  /* g_fp writes */
@@ -89,6 +96,9 @@ static size_t bl_drain(int do_sync)
             fprintf(g_fp, "[log] %d line(s) dropped - log queue full\n", dropped);
         if (n)
             fwrite(out, 1, n, g_fp);
+#ifdef JELLY5_AVDIAG
+        g_diag_bytes += (long long)n;
+#endif
         fflush(g_fp);
         if (do_sync)
             fsync(fileno(g_fp));
@@ -311,6 +321,12 @@ void evo_boot_log(const char *fmt, ...)
 #endif
 
     pthread_mutex_lock(&g_q_lock);
+#ifdef JELLY5_AVDIAG
+    if (g_fp && !g_diag_on) {   /* switched off in Settings: nothing for the file */
+        pthread_mutex_unlock(&g_q_lock);
+        return;
+    }
+#endif
     if (g_fp) {
         if (g_q_len + (size_t)m <= BL_QUEUE_CAP) {
             memcpy(g_q + g_q_len, stamped, (size_t)m);
@@ -333,6 +349,8 @@ void evo_boot_log_flush(void)
     if (!g_fp) {
 #ifdef EVO_LOG_TO_USB
 #ifdef JELLY5_AVDIAG
+        if (!g_diag_on)
+            return;   /* switched off in Settings: no file */
         evo_mkdir("/data/evoplayer");
 #endif
         FILE *fp = fopen(EVO_LOG_PATH, "a");
@@ -347,6 +365,13 @@ void evo_boot_log_flush(void)
             fprintf(fp, "[log] %d pre-mount line(s) dropped\n", g_dropped);
             g_dropped = 0;
         }
+#ifdef JELLY5_AVDIAG
+        if (fseek(fp, 0, SEEK_END) == 0) {
+            const long at = ftell(fp);
+            g_diag_bytes = at > 0 ? at : 0;
+        }
+        g_diag_bytes += (long long)g_boot_len;
+#endif
         if (g_boot_len) {
             fwrite(g_boot, 1, g_boot_len, fp);
             g_boot_len = 0;
@@ -396,11 +421,89 @@ void evo_boot_log_crash_drain(int fd)
         (void)write(fd, g_boot, g_boot_len);
 }
 
+/* JELLY5_AVDIAG_V2: the Settings switch, and what the Settings screen shows
+ * and does with the log. Without JELLY5_AVDIAG there is no file to switch. */
+void evo_diag_set_log(int on)
+{
+#ifdef JELLY5_AVDIAG
+    if (on && !g_diag_on) {
+        g_diag_on = 1;
+        evo_boot_log("[log] diagnostic log on (Settings)");
+        evo_boot_log_flush();   /* opens the file */
+    } else if (!on && g_diag_on) {
+        evo_boot_log("[log] diagnostic log off (Settings)");
+        evo_boot_log_flush();   /* that line still reaches the file */
+        g_diag_on = 0;
+    }
+#else
+    (void)on;
+#endif
+}
+
+int evo_diag_log_on(void)
+{
+#ifdef JELLY5_AVDIAG
+    return g_diag_on;
+#else
+    return 0;
+#endif
+}
+
+long long evo_diag_log_bytes(void)
+{
+#ifdef JELLY5_AVDIAG
+    return g_fp ? g_diag_bytes : -1;
+#else
+    return -1;
+#endif
+}
+
+int evo_diag_log_clear(void)
+{
+#ifdef JELLY5_AVDIAG
+    int rc = -1;
+    /* In the writer's order (bl_drain): the file, then the queue. What was
+     * queued for the old file goes with it. */
+    pthread_mutex_lock(&g_io_lock);
+    pthread_mutex_lock(&g_q_lock);
+    g_q_len = 0;
+    g_q_dropped = 0;
+    g_boot_len = 0;
+    g_dropped = 0;
+    if (g_fp) {
+        fclose(g_fp);
+        g_fp = fopen(EVO_LOG_PATH, "w");   /* empty; if it fails, the next flush opens it again */
+        g_diag_bytes = 0;
+        rc = g_fp ? 0 : -1;
+    } else {
+        evo_mkdir("/data/evoplayer");
+        FILE *fp = fopen(EVO_LOG_PATH, "w");   /* switched off: the file is emptied all the same */
+        if (fp) {
+            fclose(fp);
+            rc = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_q_lock);
+    pthread_mutex_unlock(&g_io_lock);
+    if (rc == 0) {
+        evo_boot_log("[log] cleared (Settings)");
+        evo_boot_log_flush();
+    }
+    return rc;
+#else
+    return -1;
+#endif
+}
+
 #else  /* host / payload */
 
 void evo_boot_log(const char *fmt, ...) { (void)fmt; }
 void evo_boot_log_flush(void) {}
 void evo_boot_log_kick(void) {}
 void evo_boot_log_crash_drain(int fd) { (void)fd; }
+void evo_diag_set_log(int on) { (void)on; }
+int evo_diag_log_on(void) { return 0; }
+long long evo_diag_log_bytes(void) { return -1; }
+int evo_diag_log_clear(void) { return -1; }
 
 #endif

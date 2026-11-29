@@ -205,5 +205,5 @@ grep -a -E '^  ok |^integrity' "$LOGS/build.log" | tail -6
 printf '\nDone: %s\n  sha256 %s\n' "$out" "$(sha256sum "$out" | cut -d' ' -f1)"
 echo "Install it as the public zip is installed: close Jelly5 with the PS button first, then copy the"
 echo "zip's PPSA99505 folder over the one on the console."
-[[ "$DIAG" == 1 ]] && echo "The diagnostic log is then at /data/evoplayer/jelly5-diag.log on the console."
+[[ "$DIAG" == 1 ]] && echo "The diagnostic log is then at /data/evoplayer/jelly5-diag.log on the console; Settings, Diagnostikk switches it."
 true

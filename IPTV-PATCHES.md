@@ -8,6 +8,7 @@ commit message:
 |---|---|
 | JELLY5_AVLATE_V1/V2 | a picture late against the sound is skipped so the picture catches up, with a guard against the sound clock's steps |
 | JELLY5_AVLATE_V3 | two in a row, then one shown; the skipping stands down when the pictures cannot come faster than the sound plays, waits while a jump in the sound's timestamps is unheard, starts over after a seek or a pause, and moves the presentation clock with the picture when a run ends; the decision is in `app/engine/media/include/evo_late_skip.h`, tested by `app/tests/host/lateskip.sh` |
+| JELLY5_AVLATE_V4 | live streams only: a channel the player opened as live (Jellyfin's IsInfiniteStream or a LiveStreamId); films, episodes, music and recordings are never skipped, so the slow decoders they can bring (AV1 on the CPU, heavy 4K) never meet it |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
@@ -41,7 +42,20 @@ On a shared host with no root, `bash scripts/build-on-shared-host.sh` makes this
 put under your home folder.
 
 Close Jelly5 with the PS button before deploying. The log is `/data/evoplayer/jelly5-diag.log` (over
-FTP). What to read in it:
+FTP).
+
+**Settings, Diagnostikk** (Diagnostics; a diagnostic build only):
+
+- *Diagnoselogg* (Diagnostic log): on or off, at once. On at first; the row shows the file's size.
+  Off for everyday use: then no file is written.
+- *Hopp over sene bilder* (Skip late pictures): *Bare direkte-TV* (Live TV only: as without the
+  switch), *All avspilling* (All playback: films and episodes too, only to test it there) or *Av* (Off),
+  from the next playback; the A/B switch for test 0.
+- *Sett et merke i loggen* (Put a mark in the log): a line `===== MARK 1: late-picture skip on,
+  utc=... =====`, to find each test run, and its time to find it in the server's logs.
+- *Tøm loggen* (Clear the log): the file emptied, to start a test with nothing else in it.
+
+What to read in the log:
 
 - `picture was 0.43 s behind the sound - 6 frame(s) skipped to catch up (now -0.12 s)`: a catch-up,
   one line each, however many runs of two it took. With ` - cut short by a jump in the sound's
@@ -49,21 +63,21 @@ FTP). What to read in it:
 - `picture 0.40 s behind the sound, but pictures come at 0.8x - 8 frame(s) skipped, no skipping for 5 s`:
   a stand-down.
 - In the line every 5 s: `av=`, the picture minus the sound as the player reads them (negative: the
-  picture is behind), and `lateskip=`, the pictures skipped so far (`lateskip=0(off)` while the switch
-  below has the skip off).
-- `late-picture skip on` or `OFF for this stream`: at every open and seek, which way the switch is.
+  picture is behind), and `lateskip=`, the pictures skipped so far (`lateskip=0(off)` while Settings
+  has the skip off).
+- `late-picture skip on` or `OFF (Settings)`: at every open and seek, which way the switch is.
+- `live: open <channel> LiveStreamId=... utc=...` and `live: stop LiveStreamId=... utc=...`: the
+  channel's stream by the id Jellyfin and the stack's helpers log it under (`clean-transcodes2.sh`
+  writes `LiveStreamId=...` too); grep both logs for it. utc= is the console's clock in epoch seconds
+  (`date -d @<utc>` on the server).
 
-**The switch.** In the diagnostic build only, the skip is off while a file named `jelly5-lateskip-off`
-is in `/data/evoplayer` (an empty file will do: put it there or delete it over FTP). It is read at each
-open and seek, so stopping the channel and starting it again is enough; no new install. A normal build
-has no switch.
-
-0. **Proof that it is needed**: the same reconnect with the skip off and on. Put `jelly5-lateskip-off`
-   in `/data/evoplayer`, start a channel, cut the console's network for about 10 s, let it come back,
-   and watch it for two minutes. Expected with the skip off: `av=` settles around −0.3 to −0.5 and stays
-   there (the 18 minutes of 2026-10-18), the lips visibly late. Then delete the file, start the channel
-   again, and do the same: test 1. If `av=` comes back to about 0 with the skip off too, this build
-   does not need the skip on this path, and the log of that run is what to keep.
+0. **Proof that it is needed**: the same reconnect with the skip off and on. Settings, Diagnostikk:
+   *Tøm loggen*, *Hopp over sene bilder* to *Av*, *Sett et merke i loggen*. Start a channel, cut the
+   console's network for about 10 s, let it come back, and watch it for two minutes. Expected with the
+   skip off: `av=` settles around −0.3 to −0.5 and stays there (the 18 minutes of 2026-10-18), the lips
+   visibly late. Then stop, Settings: *Hopp over sene bilder* to *Bare direkte-TV*, *Sett et merke i loggen*, and the same
+   again: test 1. If `av=` comes back to about 0 with the skip off too, this build does not need the
+   skip on this path, and the log of that run is what to keep.
 1. **A reconnect on Live TV**, what the skip is for. Play a channel, cut the console's network for about
    10 s, let it come back. Pass: a catch-up line within about a second of the picture returning,
    then `lateskip=` stays flat, `av=` stays near 0 and the lips match. Fail: `av=` stuck
@@ -71,14 +85,15 @@ has no switch.
    drop (the loop V3 ends).
 2. **A 60 fps channel**, 10 minutes with no drops. Pass: `lateskip=` stays at 0 (the sound clock's steps
    alone skip nothing).
-3. **Films**: a 1080p file and a 4K HDR remux, direct play. Seek back and forward several times, pause
-   and resume, play at 2×. Pass: no stutter, lip sync holds, `av=` near 0 after each seek, at most one
-   short catch-up line after one.
+3. **Films are left alone**: a 1080p file and a 4K HDR remux, direct play, with *Bare direkte-TV*. Seek,
+   pause and resume, play at 2×. Pass: `late-picture skip live TV only - off for this stream` at each
+   open and seek, `lateskip=0(off)` throughout, and it plays as on Jelly5's own build.
 4. **A decoder that cannot keep up**, why Jelly5 left the skip out: a 4K AV1 file (decoded on the CPU).
-   Pass: it plays as on Jelly5's own build; if the picture falls behind, stand-down lines 5, 10, 20,
-   40 and 60 s apart, never a string of catch-up lines.
-5. **A rebuffer**: throttle the network during a film until it buffers. Pass: after the buffering the
-   picture goes on smoothly, with at most one catch-up line.
+   With *Bare direkte-TV* the skip never touches it (as test 3). Only to test the stand-down itself:
+   *All avspilling*, then the same file. Pass: if the picture falls behind, stand-down lines 5, 10, 20,
+   40 and 60 s apart, never a string of catch-up lines. Back to *Bare direkte-TV* afterwards.
+5. **A rebuffer on a channel**: throttle the network during a channel until it buffers. Pass: after the
+   buffering the picture goes on smoothly, with at most one catch-up line.
 6. **HDMI bitstream** to a receiver, if you use it: plays and seeks as before.
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.

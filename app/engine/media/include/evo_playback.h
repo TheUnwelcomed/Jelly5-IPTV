@@ -43,7 +43,8 @@ double evo_pb_duration_s(void);
 double evo_pb_audio_clock_s(void);
 double evo_pb_audio_clock_shift_s(void);   /* JELLY5_AVDIAG_V1: seconds the sound's timestamps jumped by, in the clock */
 double evo_pb_av_s(void);   /* JELLY5_AVDIAG_V1: the picture minus the sound as the gate reads them, s (< 0: picture behind) */
-int evo_pb_late_skip_off(void);   /* JELLY5_AVDIAG_V1: 1 while the A/B switch has the late-picture skip off */
+void evo_pb_set_late_skip(int mode);   /* JELLY5_AVDIAG_V2: Settings' A/B switch: 0 off, 1 live TV only, 2 every stream */
+int evo_pb_late_skip_off(void);        /* 1 when the skip does not act on the stream playing */
 void   evo_pb_set_av_offset(double seconds);  /* Jelly5: audio delay, s (>0: sound arrives late) */
 double evo_pb_video_clock_s(void);    /* raw video presentation clock (s)    */
 long long evo_pb_video_keys_sent(void); /* keyframes handed to the decoder */

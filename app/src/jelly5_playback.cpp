@@ -1423,6 +1423,13 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         }
         evo_bt("jelly5: play %s (%s) %s %s", item.name.c_str(), item.id.c_str(), pb.play_method.c_str(),
                pb.transcode_reasons.c_str());
+#ifdef JELLY5_AVDIAG
+        /* Jelly5-IPTV: the channel's stream by the id the server and the IPTV stack's helpers
+         * log it under (LiveStreamId=...), with the console's wall clock: the two logs side by side. */
+        if (!pb.live_stream_id.empty())
+            evo_bt("live: open %s LiveStreamId=%s utc=%lld", item.name.c_str(), pb.live_stream_id.c_str(),
+                   (long long)std::time(nullptr));
+#endif
         if (nuvio_player_stop_requested()) {
             client.close_live_stream(pb);   /* (a channel's stream is open from PlaybackInfo on) */
             return true;
@@ -1523,6 +1530,11 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
                 stopped = s_session.pb;   /* the version playing last */
             }
             const int64_t at = ticks(pos);
+#ifdef JELLY5_AVDIAG
+            if (!stopped.live_stream_id.empty())   /* Jelly5-IPTV: the stopped report closes it on the server */
+                evo_bt("live: stop LiveStreamId=%s utc=%lld", stopped.live_stream_id.c_str(),
+                       (long long)std::time(nullptr));
+#endif
             s_reports++;
             auto report = [c, stopped, at] {
                 c->report_stopped(stopped, at);   /* (a channel's carries its stream: the server closes it) */

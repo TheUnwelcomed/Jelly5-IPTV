@@ -13,9 +13,15 @@
 #include "app/i18n.h"
 #include "nuvio_input.h"
 #include "platform/ime.h"
+#include "evo_boot_log.h"     /* Jelly5-IPTV: Diagnostikk */
+#include "evo_boot_trace.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <ctime>
 #include <vector>
+
+extern "C" void evo_pb_set_late_skip(int mode);   /* evo_playback.c: Jelly5-IPTV's A/B switch */
 
 #ifndef JELLY5_VERSION
 #define JELLY5_VERSION "0.0.1"
@@ -50,8 +56,8 @@ static_assert(SettingsScreen::SkipOutro - SettingsScreen::SkipIntro == segments:
                   SettingsScreen::SkipCommercial - SettingsScreen::SkipIntro == segments::Commercial,
               "the segment rows follow segments::Type");
 
-/* (4, about, has none; 5 is what to do at intros, credits ...) */
-const char *kHeaders[] = {"Konto", "Avspilling", "Seerr", "Generelt", "", "Hopp over"};
+/* (4, about, has none; 5 is what to do at intros, credits ...; 6, Jelly5-IPTV's diagnostics) */
+const char *kHeaders[] = {"Konto", "Avspilling", "Seerr", "Generelt", "", "Hopp over", "Diagnostikk"};
 
 /* Its card: 0 account, 1 playback, 5 skipping, 2 Seerr, 3 general, 4 about (no header). */
 int section_of(int row)
@@ -60,6 +66,7 @@ int section_of(int row)
            : row <= SettingsScreen::ThemeMusic     ? 1
            : row <= SettingsScreen::SkipCommercial ? 5
            : row <= SettingsScreen::SeerrTest  ? 2
+           : row >= SettingsScreen::DiagLog && row <= SettingsScreen::DiagClear ? 6
            : row == SettingsScreen::About      ? 4
                                                : 3;
 }
@@ -69,7 +76,8 @@ bool adjustable(int r)
 {
     return (r >= SettingsScreen::Quality && r <= SettingsScreen::SkipCommercial) || r == SettingsScreen::SeerrOn ||
            r == SettingsScreen::SeerrAuth || r == SettingsScreen::SeerrImages ||
-           (r >= SettingsScreen::AppLanguage && r <= SettingsScreen::Updates);
+           (r >= SettingsScreen::AppLanguage && r <= SettingsScreen::Updates) ||
+           r == SettingsScreen::DiagLog || r == SettingsScreen::LateSkip;
 }
 
 /* The sign-in Seerr gets: where the server has no Quick Connect (Emby; Seerr has
@@ -129,6 +137,10 @@ const char *label_of(int row)
                                          T("Se etter oppdateringer"),
                                          T("Se sammen"),
                                          "Server",
+                                         T("Diagnoselogg"),
+                                         T("Hopp over sene bilder"),
+                                         T("Sett et merke i loggen"),
+                                         T("Tøm loggen"),
                                          T("Om Jelly5")};
     static_assert(sizeof labels / sizeof *labels == SettingsScreen::RowCount, "a label per row");
     return labels[row];
@@ -155,6 +167,13 @@ void SettingsScreen::activate()
 
 bool SettingsScreen::shown(int r) const
 {
+    if (r >= DiagLog && r <= DiagClear) {   /* Jelly5-IPTV: a diagnostic build's (JELLY5_AVDIAG) */
+#ifdef JELLY5_AVDIAG
+        return true;
+#else
+        return false;
+#endif
+    }
     const jf::Features f = m_client.features();
     if (r == Together)
         return f.syncplay;
@@ -251,6 +270,27 @@ std::string SettingsScreen::value(Row r) const
     case VrAmbilight: return s.local.vr_ambilight ? T("På") : T("Av");
     case VrSoftness: return s.local.vr_softness == 0 ? T("Skarp") : s.local.vr_softness == 2 ? T("Rolig") : T("Balansert");
     case Updates: return s.local.check_updates ? T("På") : T("Av");
+    case DiagLog: {   /* on, with what the file holds so far */
+        if (!s.local.diag_log)
+            return T("Av");
+        const long long bytes = evo_diag_log_bytes();
+        if (bytes < 0)
+            return T("På");
+        char buf[64];
+        std::snprintf(buf, sizeof buf, T("På (%.1f MB)"), (double)bytes / 1048576.0);
+        return buf;
+    }
+    case LateSkip:   /* live TV only, as without the switch; every stream; off */
+        return s.local.late_skip_mode == 0 ? T("Av") : s.local.late_skip_mode == 2 ? T("All avspilling")
+                                                                                     : T("Bare direkte-TV");
+    case DiagMark: {
+        if (m_marks == 0)
+            return std::string();
+        char buf[64];
+        std::snprintf(buf, sizeof buf, T("Merke %d satt"), m_marks);
+        return buf;
+    }
+    case DiagClear: return m_cleared > 0 ? T("Tømt") : m_cleared < 0 ? T("Kunne ikke tømme") : std::string();
     case AudioDelay:
         return s.local.audio_delay_ms == 0 ? std::string(T("Ingen"))
                                            : (s.local.audio_delay_ms > 0 ? "+" : "") + std::to_string(s.local.audio_delay_ms) + " ms";
@@ -367,6 +407,22 @@ void SettingsScreen::change(Row r, int dir)
         s.local.check_updates = !s.local.check_updates;
         settings::set_local(s.local);
         break;
+    case DiagLog:   /* at once: the file opens, or stops getting lines */
+        s.local.diag_log = !s.local.diag_log;
+        settings::set_local(s.local);
+        evo_diag_set_log(s.local.diag_log ? 1 : 0);
+        break;
+    case LateSkip: {   /* from the next playback (the log says which at each open and seek) */
+        static const int order[] = {1, 2, 0};   /* Bare direkte-TV, All avspilling, Av */
+        int i = 0;
+        for (int k = 0; k < 3; k++)
+            if (order[k] == s.local.late_skip_mode)
+                i = k;
+        s.local.late_skip_mode = order[cycle(i, 3)];
+        settings::set_local(s.local);
+        evo_pb_set_late_skip(s.local.late_skip_mode);
+        break;
+    }
     case AudioDelay:   /* 20 ms steps: a soundbar's delay is typically 40-200 ms */
         s.local.audio_delay_ms = std::max(-500, std::min(500, s.local.audio_delay_ms + dir * 20));
         settings::set_local(s.local);
@@ -458,8 +514,10 @@ void SettingsScreen::change(Row r, int dir)
 Action SettingsScreen::input(uint32_t p)
 {
     Action a;
-    if (!(p & NUVIO_BTN_CROSS))
+    if (!(p & NUVIO_BTN_CROSS)) {
         m_signout_armed = false;   /* moved on: the account row asks again */
+        m_cleared = 0;
+    }
     if (p & NUVIO_BTN_DOWN) {
         int r = m_row + 1;
         while (r < RowCount && !shown(r))
@@ -503,6 +561,16 @@ Action SettingsScreen::input(uint32_t p)
             seerr_account();
         else if (m_row == SeerrTest)
             seerr_service::test();
+        else if (m_row == DiagMark) {   /* a line to find in the log, and to put next to the server's */
+            m_marks++;
+            static const char *const mode_said[] = {"OFF", "live TV only", "every stream"};
+            const int mode = settings::get().local.late_skip_mode;
+            evo_bt("===== MARK %d: late-picture skip %s, utc=%lld =====", m_marks,
+                   mode_said[mode >= 0 && mode <= 2 ? mode : 1], (long long)std::time(nullptr));
+            evo_boot_log_flush();
+        }
+        else if (m_row == DiagClear)
+            m_cleared = evo_diag_log_clear() == 0 ? 1 : -1;
         else
             change((Row)m_row, 1);
     }
@@ -552,6 +620,9 @@ void SettingsScreen::draw(double, float dt)
         T("Oppskalering gjør video med lavere oppløsning enn TV-en skarpere (ikke HDR). AI er laget for animasjon."),
         T("Språk følger PS5-en, eller velg her."),
         T("Jelly5 er fri programvare (GPL-3.0) og bygger på EVO Player og Nuvio PS5.")};
+#ifdef JELLY5_AVDIAG
+    notes.push_back(T("Diagnoseloggen er /data/evoplayer/jelly5-diag.log på konsollen; hent den med FTP."));
+#endif
     if (seerr_service::config().enabled && seerr_service::config().tmdb_images)
         notes.push_back(T("Bilder rett fra TMDB: PS5-en henter Seerr-bildene fra TMDB, som da ser IP-adressen din."));
     else if (seerr_service::config().enabled)   /* only where it means something */

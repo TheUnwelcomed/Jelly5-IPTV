@@ -1307,6 +1307,7 @@ extern "C" void nuvio_player_run(const char *json)
     if (s.req.light_color)
         nuvio_input_set_lightbar(s.req.light_color);   /* the controller glows in the title's colour */
     evo_pb_set_av_offset(settings::get().local.audio_delay_ms / 1000.0);   /* Innstillinger: Lydforsinkelse */
+    evo_pb_set_late_skip(settings::get().local.late_skip_mode);   /* Innstillinger: Hopp over sene bilder (diagnostic builds) */
     /* Innstillinger: Oppskalering. The runtime uses it only for an SDR picture smaller than
      * the one on the TV, and steps down by itself when the GPU runs out of time. */
     evo_agc_upscale_set_mode(settings::get().local.upscale);

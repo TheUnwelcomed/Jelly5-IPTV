@@ -2751,6 +2751,9 @@ int main()
     i18n::set_choice(settings::get().local.language);
     evo_agc_vr_set_ambilight(settings::get().local.vr_ambilight ? 1 : 0);
     evo_agc_vr_set_softness(settings::get().local.vr_softness);
+#ifdef JELLY5_AVDIAG
+    evo_diag_set_log(settings::get().local.diag_log ? 1 : 0);   /* Innstillinger: Diagnoselogg */
+#endif
     {
         static const float k_film_deg[4] = {48.f, 64.f, 80.f, 96.f};
         evo_agc_vr_set_film_size(k_film_deg[settings::get().local.vr_film_size & 3]);

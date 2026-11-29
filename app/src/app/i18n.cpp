@@ -380,6 +380,13 @@ const std::unordered_map<std::string, const char *> &english_table()
         {"Kunne ikke lese lyden", "Couldn't read the audio"},
         {"Synkroniser automatisk", "Sync automatically"},
         {"Lytter … %d %%", "Listening … %d %%"},
+        /* Jelly5-IPTV: Diagnostikk (a diagnostic build) */
+        {"Diagnostikk", "Diagnostics"}, {"Diagnoselogg", "Diagnostic log"}, {"Hopp over sene bilder", "Skip late pictures"},
+        {"Sett et merke i loggen", "Put a mark in the log"}, {"Tøm loggen", "Clear the log"}, {"På (%.1f MB)", "On (%.1f MB)"},
+        {"Merke %d satt", "Mark %d set"}, {"Tømt", "Cleared"}, {"Kunne ikke tømme", "Couldn't clear"},
+        {"Bare direkte-TV", "Live TV only"}, {"All avspilling", "All playback"},
+        {"Diagnoseloggen er /data/evoplayer/jelly5-diag.log på konsollen; hent den med FTP.",
+         "The diagnostic log is /data/evoplayer/jelly5-diag.log on the console; fetch it over FTP."},
     };
     return t;
 }

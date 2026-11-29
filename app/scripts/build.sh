@@ -333,6 +333,12 @@ for asset in icon0.png pic0.png pic1.png pic0.dds pic1.dds; do
 done
 "${TOOL}" self --inspect --file "${APPDIR}/eboot.bin" | grep -E "integrity|digest" || true
 
+# Jelly5-IPTV: MkPFS needs Python 3.11; on an older host (Ubuntu 22.04 has 3.10) a release
+# leaves the optional .ffpfsc out - the folder is the tested install. --ffpfsc alone still fails.
+if (( RELEASE && FFPFSC )) && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    echo "  -- ${TITLE_ID}.ffpfsc left out: MkPFS needs Python 3.11 or newer (the folder is the tested install)"
+    FFPFSC=0
+fi
 if (( FFPFSC )); then
     log "PFS-packing ${TITLE_ID}.ffpfsc"
     MKPFS="$("${EVO_ROOT}/scripts/setup-pfs-tool.sh")"
@@ -355,7 +361,10 @@ if (( RELEASE )); then
             "the AV1 prefix has no licence files: scripts/build-av1.sh --force"
         cp "${FF_LIB%/lib}"/share/licenses/* "${LIC}/"
     fi
-    (cd "${BUILD}/app" && zip -qr "Jelly5-${VER}.zip" "${TITLE_ID}" "${TITLE_ID}.ffpfsc" licenses)
+    ZIP_ITEMS=("${TITLE_ID}")
+    (( FFPFSC )) && ZIP_ITEMS+=("${TITLE_ID}.ffpfsc")
+    ZIP_ITEMS+=(licenses)
+    (cd "${BUILD}/app" && zip -qr "Jelly5-${VER}.zip" "${ZIP_ITEMS[@]}")
     # every entry 0777: an unpacker that keeps the stored modes would leave 0644, and the
     # console refuses to start the app (CE-107750-0)
     python3 "${APP_ROOT}/scripts/zip-open-modes.py" "${BUILD}/app/Jelly5-${VER}.zip" >/dev/null

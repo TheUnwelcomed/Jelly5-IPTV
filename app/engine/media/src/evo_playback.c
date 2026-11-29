@@ -84,12 +84,12 @@ static evo_late_skip g_late_skip = {
     .quiet_s = EVO_LATE_SKIP_QUIET_S, .shift_mark = -1,
 };
 #ifdef JELLY5_AVDIAG
-/* JELLY5_AVDIAG_V1: an A/B test of the late-picture skip on the console without
- * another build. While this file exists (any content: put it there or take it
- * away over FTP) the skip is off; read at each open and seek. The log says
- * which, and the line every 5 s shows lateskip=...(off). */
-#define EVO_LATE_SKIP_OFF_PATH "/data/evoplayer/jelly5-lateskip-off"
-static int g_late_skip_off = 0;
+/* JELLY5_AVDIAG_V2: the late-picture skip for an A/B test on the console without
+ * another build: Settings, Diagnostikk, "Hopp over sene bilder" (set at each
+ * playback start). 0 off; 1 live TV only, as without this switch; 2 every
+ * stream, films and episodes too. The log says which at each open and seek, and
+ * the line every 5 s shows lateskip=...(off) where it does not act. */
+static volatile int g_late_skip_mode = 1;
 #endif
 
 /* JELLY5_AVLATE_V4: the skip is for live TV. A channel's picture settles
@@ -102,8 +102,10 @@ static int g_late_skip_off = 0;
 static int late_skip_applies(void)
 {
 #ifdef JELLY5_AVDIAG
-    if (g_late_skip_off)   /* JELLY5_AVDIAG_V1: the A/B switch */
+    if (g_late_skip_mode == 0)   /* JELLY5_AVDIAG_V2: the A/B switch */
         return 0;
+    if (g_late_skip_mode == 2)
+        return 1;
 #endif
     return nuvio_stream_live != 0;
 }
@@ -631,12 +633,11 @@ int decode_next_video_frame(void)
                     evo_late_skip_reset(&g_late_skip);
 #ifdef JELLY5_AVDIAG
                     {
-                        FILE *off = fopen(EVO_LATE_SKIP_OFF_PATH, "rb");
-                        g_late_skip_off = off != NULL;
-                        if (off)
-                            fclose(off);
-                        evo_bt("nuvio: late-picture skip %s", g_late_skip_off
-                               ? "OFF for this stream (" EVO_LATE_SKIP_OFF_PATH " is there)" : "on");
+                        static const char *const mode_said[] = {"OFF (Settings)", "live TV only",
+                                                                "every stream (Settings)"};
+                        evo_bt("nuvio: late-picture skip %s - %s for this stream",
+                               mode_said[g_late_skip_mode >= 0 && g_late_skip_mode <= 2 ? g_late_skip_mode : 1],
+                               late_skip_applies() ? "on" : "off");
                     }
 #endif
                 }
@@ -927,14 +928,21 @@ double evo_pb_audio_clock_s(void)   { return (double)audio_clock_seconds; }
 double evo_pb_audio_clock_shift_s(void) { return (double)audio_clock_shift / 48000.0; }   /* JELLY5_AVDIAG_V1 */
 /* JELLY5_AVDIAG_V1: video_rel - audio_rel of decode_next_video_frame(). The raw clocks do
  * not compare: the picture's is its timestamp, the sound's starts from 0 at an open or seek. */
-/* JELLY5_AVDIAG_V1: 1 while the A/B switch has the late-picture skip off. */
-int evo_pb_late_skip_off(void)
+/* JELLY5_AVDIAG_V2: the A/B switch (Settings): 0 off, 1 live TV only, 2 every
+ * stream. Without JELLY5_AVDIAG the skip is on for live TV only, always. */
+void evo_pb_set_late_skip(int mode)
 {
 #ifdef JELLY5_AVDIAG
-    return g_late_skip_off;
+    g_late_skip_mode = mode < 0 || mode > 2 ? 1 : mode;
 #else
-    return 0;
+    (void)mode;
 #endif
+}
+
+/* 1 when the skip does not act on the stream playing (the 5-s log line). */
+int evo_pb_late_skip_off(void)
+{
+    return !late_skip_applies();
 }
 
 double evo_pb_av_s(void)

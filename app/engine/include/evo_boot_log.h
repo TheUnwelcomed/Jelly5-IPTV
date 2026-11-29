@@ -39,6 +39,15 @@ void evo_boot_log_kick(void);
 /* Crash-handler use only: write still-queued lines to `fd` (no locks). */
 void evo_boot_log_crash_drain(int fd);
 
+/* JELLY5_AVDIAG_V2: the diagnostic log, from Settings (Diagnostikk). Only a
+ * diagnostic build (JELLY5_AVDIAG) has a file; elsewhere these do nothing.
+ * on/off; is it on; the file's size in bytes (-1: no file open); empty it
+ * (0: done). */
+void evo_diag_set_log(int on);
+int evo_diag_log_on(void);
+long long evo_diag_log_bytes(void);
+int evo_diag_log_clear(void);
+
 /* Preferred names for new code — the file carries far more than the boot. */
 #define evo_log        evo_boot_log
 #define evo_log_flush  evo_boot_log_flush
