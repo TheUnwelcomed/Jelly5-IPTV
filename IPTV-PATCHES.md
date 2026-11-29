@@ -1,14 +1,17 @@
 # What this fork carries
 
-Jelly5 0.9.0 (https://github.com/02dnot/jelly5, ff78946, 2026-11-29) plus two changes made for live TV
-over a Jellyfin server on a slow path (130 ms, a few Mbit/s of headroom), each with its measurement in the
-commit message:
+Jelly5 0.9.0 (https://github.com/02dnot/jelly5, ff78946, 2026-11-29) plus changes made for live TV over a
+Jellyfin server on a slow path (130 ms, a few Mbit/s of headroom), each with its measurement in the commit
+message:
 
 | commit tag | what |
 |---|---|
 | JELLY5_AVLATE_V1/V2 | a picture late against the sound is skipped so the picture catches up, with a guard against the sound clock's steps |
 | JELLY5_AVLATE_V3 | two in a row, then one shown; the skipping stands down when the pictures cannot come faster than the sound plays, waits while a jump in the sound's timestamps is unheard, starts over after a seek or a pause, and moves the presentation clock with the picture when a run ends; the decision is in `app/engine/media/include/evo_late_skip.h`, tested by `app/tests/host/lateskip.sh` |
 | JELLY5_AVLATE_V4 | live streams only: a channel the player opened as live (Jellyfin's IsInfiniteStream or a LiveStreamId); films, episodes, music and recordings are never skipped, so the slow decoders they can bring (AV1 on the CPU, heavy 4K) never meet it |
+| JELLY5_AVLATE_V5 | a catch-up, once begun, goes on until the picture is under 0.06 s behind the sound (it stopped under 0.15 s and left the picture 0.12 to 0.20 s behind for minutes); `lateskip=` in the log counts from 0 for each stream |
+| JELLY5_LIVETIMEOUT_V1 | a live channel played directly reconnects after 3 s of silence instead of 5, so the buffer has to last 2 s less |
+| JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s (a 1080p60 channel froze that long after a reconnect spliced its stream) |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
@@ -57,9 +60,12 @@ FTP).
 
 What to read in the log:
 
-- `picture was 0.43 s behind the sound - 6 frame(s) skipped to catch up (now -0.12 s)`: a catch-up,
+- `picture was 0.43 s behind the sound - 9 frame(s) skipped to catch up (now -0.04 s)`: a catch-up,
   one line each, however many runs of two it took. With ` - cut short by a jump in the sound's
-  timestamps` on the end, the new guard held it back; that is it working.
+  timestamps` on the end, the new guard held it back; that is it working. A catch-up that reads many
+  seconds behind right after a reconnect is a few pictures the decoder still held from before it.
+- `hardware decoder refuses keyframes - reopening at 46.3 s on the software decoder`: the watchdog
+  (V2); the channel plays on, on the CPU, until the next channel.
 - `picture 0.40 s behind the sound, but pictures come at 0.8x - 8 frame(s) skipped, no skipping for 5 s`:
   a stand-down.
 - In the line every 5 s: `av=`, the picture minus the sound as the player reads them (negative: the
@@ -73,11 +79,13 @@ What to read in the log:
 
 0. **Proof that it is needed**: the same reconnect with the skip off and on. Settings, Diagnostikk:
    *Tøm loggen*, *Hopp over sene bilder* to *Av*, *Sett et merke i loggen*. Start a channel, cut the
-   console's network for about 10 s, let it come back, and watch it for two minutes. Expected with the
-   skip off: `av=` settles around −0.3 to −0.5 and stays there (the 18 minutes of 2026-10-18), the lips
-   visibly late. Then stop, Settings: *Hopp over sene bilder* to *Bare direkte-TV*, *Sett et merke i loggen*, and the same
-   again: test 1. If `av=` comes back to about 0 with the skip off too, this build does not need the
-   skip on this path, and the log of that run is what to keep.
+   console's network for about 10 s, let it come back, and watch it for two minutes. A channel whose
+   feed stalls by itself every minute or two does the same with no cable pulled: watch it for about
+   10 minutes instead. Expected with the skip off: `av=` settles around −0.3 to −0.5 after each freeze
+   and stays there (the 18 minutes of 2026-10-18), the lips visibly late. Then stop, Settings:
+   *Hopp over sene bilder* to *Bare direkte-TV*, *Sett et merke i loggen*, and the same again: test 1.
+   If `av=` comes back to about 0 with the skip off too, this build does not need the skip on this
+   path, and the log of that run is what to keep.
 1. **A reconnect on Live TV**, what the skip is for. Play a channel, cut the console's network for about
    10 s, let it come back. Pass: a catch-up line within about a second of the picture returning,
    then `lateskip=` stays flat, `av=` stays near 0 and the lips match. Fail: `av=` stuck
