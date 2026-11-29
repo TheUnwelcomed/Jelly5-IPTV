@@ -109,7 +109,7 @@ static void test_hold_then_runs_of_two(void)
     /* the picture back with the sound ends it */
     note = until_note(&h, 0.43, 0.005, 2, pat);
     CHECK(!strcmp(pat, "ss"), "pattern %s", pat);
-    CHECK(!hand_step(&h, 0.10, 0.005, &note), "in step, but skipped");
+    CHECK(!hand_step(&h, 0.03, 0.005, &note), "in step, but skipped");
     CHECK(note.what == EVO_LATE_NOTE_ENDED && note.why == EVO_LATE_END_CAUGHT_UP && note.reanchor,
           "note %d why %d reanchor %d", note.what, note.why, note.reanchor);
     CHECK(note.skipped == 22 && fabs(note.worst_s - 0.43) < 1e-9, "%d skipped, worst %.2f", note.skipped, note.worst_s);
@@ -119,9 +119,36 @@ static void test_hold_then_runs_of_two(void)
     shown_for(&h, 0.43, EVO_LATE_SKIP_HOLD_S - 0.02, "inside the hold");
     note = until_note(&h, 0.43, 0.005, 3, pat);
     CHECK(!strcmp(pat, "ssr"), "pattern %s", pat);
-    CHECK(!hand_step(&h, 0.10, 0.005, &note), "in step, but skipped");
+    CHECK(!hand_step(&h, 0.03, 0.005, &note), "in step, but skipped");
     CHECK(note.what == EVO_LATE_NOTE_ENDED && !note.reanchor && note.skipped == 2, "note %d reanchor %d skipped %d",
           note.what, note.reanchor, note.skipped);
+}
+
+static void test_a_catch_up_goes_on_to_the_finish(void)
+{
+    hand h;
+    char pat[64];
+    evo_late_skip_note note;
+
+    /* Under the threshold and over the finish: never late enough to begin */
+    hand_init(&h, 50.0);
+    shown_for(&h, 0.10, 5.0, "between the finish and the threshold");
+
+    /* ...but a catch-up that has begun goes on there, in runs of two */
+    shown_for(&h, 0.43, EVO_LATE_SKIP_HOLD_S - 0.02, "inside the hold");
+    note = until_note(&h, 0.43, 0.005, 3, pat);
+    CHECK(!strcmp(pat, "ssr"), "pattern %s", pat);
+    note = until_note(&h, 0.10, 0.005, 6, pat);
+    CHECK(note.what == -1 && !strcmp(pat, "ssrssr"), "under the threshold: pattern %s, note %d", pat, note.what);
+    note = until_note(&h, EVO_LATE_SKIP_DONE_S + 0.005, 0.005, 2, pat);
+    CHECK(note.what == -1 && !strcmp(pat, "ss"), "just over the finish: pattern %s, note %d", pat, note.what);
+    /* and ends under the finish */
+    CHECK(!hand_step(&h, EVO_LATE_SKIP_DONE_S - 0.005, 0.005, &note), "under the finish, but skipped");
+    CHECK(note.what == EVO_LATE_NOTE_ENDED && note.why == EVO_LATE_END_CAUGHT_UP && note.reanchor &&
+              note.skipped == 8,
+          "note %d why %d reanchor %d, %d skipped", note.what, note.why, note.reanchor, note.skipped);
+    /* after it, the threshold again */
+    shown_for(&h, 0.10, 5.0, "after the catch-up, between the finish and the threshold");
 }
 
 static void test_a_lag_that_comes_and_goes_never_skips(void)
@@ -167,7 +194,7 @@ static void test_slow_pictures_stand_down_and_back_off(void)
     shown_for(&h, 0.5, EVO_LATE_SKIP_HOLD_S - 0.02, "after a break, the hold again");
     note = until_note(&h, 0.5, 0.005, 40, pat);
     CHECK(note.what == -1, "fast: note %d (%s)", note.what, pat);
-    CHECK(!hand_step(&h, 0.1, 0.005, &note) && note.what == EVO_LATE_NOTE_ENDED, "fast: note %d", note.what);
+    CHECK(!hand_step(&h, 0.03, 0.005, &note) && note.what == EVO_LATE_NOTE_ENDED, "fast: note %d", note.what);
     shown_for(&h, 0.5, EVO_LATE_SKIP_HOLD_S - 0.02, "the hold again");
     note = until_note(&h, 0.5, 0.05, 40, pat);
     CHECK(note.what == EVO_LATE_NOTE_STOOD_DOWN && fabs(note.quiet_s - 5.0) < 1e-9,
@@ -483,7 +510,7 @@ static void test_model_live_tv(void)
 
     in.skip_on = 1;
     on = model(&in);
-    CHECK(on.lag_end <= EVO_LATE_SKIP_S + 0.04 && on.lag_end > -0.05, "the lag ends at %.3f s", on.lag_end);
+    CHECK(on.lag_end <= EVO_LATE_SKIP_DONE_S + 0.01 && on.lag_end > -0.05, "the lag ends at %.3f s", on.lag_end);
     CHECK(on.first_skip_at >= EVO_LATE_SKIP_HOLD_S && on.first_skip_at < EVO_LATE_SKIP_HOLD_S + 0.1,
           "the first skip at %.3f s", on.first_skip_at);
     CHECK(on.last_skip_at < 1.0 && on.skipped >= 6 && on.skipped <= 12, "last skip at %.3f s, %ld skipped",
@@ -496,7 +523,7 @@ static void test_model_live_tv(void)
     in = (model_in){ .fps = 60.0, .decode_rate = 4.0, .kf_every = 30, .lag0 = 0.9, .speed = 1.0, .skip_on = 1,
                      .seconds = 120.0 };
     on = model(&in);
-    CHECK(on.lag_end <= EVO_LATE_SKIP_S + 0.02 && on.lag_end > -0.05, "60 fps: the lag ends at %.3f s", on.lag_end);
+    CHECK(on.lag_end <= EVO_LATE_SKIP_DONE_S + 0.01 && on.lag_end > -0.05, "60 fps: the lag ends at %.3f s", on.lag_end);
     CHECK(on.last_skip_at < 2.0 && on.stood_down == 0, "60 fps: last skip at %.3f s, %d stand-downs",
           on.last_skip_at, on.stood_down);
 
@@ -504,7 +531,7 @@ static void test_model_live_tv(void)
     in = (model_in){ .fps = 60.0, .decode_rate = 4.0, .lag0 = 0.4, .sound_step = 0.2, .speed = 1.0,
                      .stamps = 1, .skip_on = 1, .seconds = 120.0 };
     on = model(&in);
-    CHECK(on.skipped > 0 && on.lag_end <= EVO_LATE_SKIP_S + 0.02 && on.lag_end > -0.1,
+    CHECK(on.skipped > 0 && on.lag_end <= EVO_LATE_SKIP_DONE_S + 0.01 && on.lag_end > -0.1,
           "stepped clock: %ld skipped, the lag ends at %.3f s", on.skipped, on.lag_end);
     CHECK(on.last_skip_at < 1.5 && on.stood_down == 0, "stepped clock: last skip at %.3f s, %d stand-downs",
           on.last_skip_at, on.stood_down);
@@ -520,9 +547,9 @@ static void test_model_the_gain_is_kept(void)
      * 16x with keyframes at 4 times the others or without, the sound clock
      * smooth and in steps: the catch-up is over within 3 s, never more than
      * two in a row, and the picture ends with the sound; later, at most one
-     * run of two puts right what a slow keyframe against a stepping sound
-     * clock pushed over the threshold (17 of 4,050 cases in 120 s, never more
-     * than one run). (The lags are 3.1 ms
+     * catch-up from just over the threshold to the finish puts right what a
+     * slow keyframe against a stepping sound clock pushed over it (1 of 4,860
+     * cases; 17 when a catch-up ended at the threshold). (The lags are 3.1 ms
      * off the round values, so that none comes to rest on the threshold or on
      * a step of the sound clock to the last digit.) A decoder at 1.6x may
      * instead stand down, and its keyframes move the lag by more than a
@@ -543,11 +570,14 @@ static void test_model_the_gain_is_kept(void)
                                               .stamps = 1, .skip_on = 1, .seconds = 40.0 };
                         const model_out o = model(&in);
                         const int slow = rate[b] < 2.0;
+                        /* a lag just over the threshold taken to the finish */
+                        const long one_catch_up =
+                            (long)ceil((EVO_LATE_SKIP_S - EVO_LATE_SKIP_DONE_S) * fps[a]) + 1;
                         cases++;
                         /* at rest the gate reads a picture when it leaves the decoder, up to
                          * one picture time before it is shown: that much more is left */
                         if (o.longest_run > EVO_LATE_SKIP_MAX ||
-                            (slow ? o.skipped_late > o.decoded / 50 : o.skipped_late > EVO_LATE_SKIP_MAX) ||
+                            (slow ? o.skipped_late > o.decoded / 50 : o.skipped_late > one_catch_up) ||
                             (!slow && o.stood_down) ||
                             (!(slow && o.stood_down) && o.lag_end > EVO_LATE_SKIP_S + (slow ? 2.0 : 1.0) / fps[a]) ||
                             o.lag_end < -step[c] - 0.05) {
@@ -573,7 +603,7 @@ static void test_model_the_gain_is_kept(void)
               "the timeline left alone: %d catch-ups, %d stand-downs, ends %+.3f s", o.ended, o.stood_down, o.lag_end);
         in.clock_stays = 0;
         o = model(&in);
-        CHECK(o.ended == 1 && o.stood_down == 0 && o.last_skip_at < 1.0 && o.lag_end < EVO_LATE_SKIP_S + 0.02,
+        CHECK(o.ended == 1 && o.stood_down == 0 && o.last_skip_at < 1.0 && o.lag_end < EVO_LATE_SKIP_DONE_S + 0.02,
               "the timeline on the picture: %d catch-ups, %d stand-downs, last skip at %.2f s, ends %+.3f s",
               o.ended, o.stood_down, o.last_skip_at, o.lag_end);
     }
@@ -607,7 +637,7 @@ static void test_model_timestamp_jump(void)
     in.unguarded = 0;
     in.lag0 = 0.43;
     on = model(&in);
-    CHECK(on.lag_end <= EVO_LATE_SKIP_S + 0.04 && on.lag_end > -0.05 && on.most_ahead < 0.05,
+    CHECK(on.lag_end <= EVO_LATE_SKIP_DONE_S + 0.02 && on.lag_end > -0.05 && on.most_ahead < 0.05,
           "a lag across the jump: ends %+.3f s, ahead %.3f s", on.lag_end, on.most_ahead);
 }
 
@@ -640,6 +670,7 @@ static void test_model_decoder_that_cannot_keep_up(void)
 int main(void)
 {
     test_hold_then_runs_of_two();
+    test_a_catch_up_goes_on_to_the_finish();
     test_a_lag_that_comes_and_goes_never_skips();
     test_slow_pictures_stand_down_and_back_off();
     test_reset_and_break();

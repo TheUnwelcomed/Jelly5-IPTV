@@ -954,6 +954,7 @@ double evo_pb_av_s(void)
 double evo_pb_video_clock_s(void)   { return video_clock_seconds; }
 long long evo_pb_video_keys_sent(void) { return video_keys_sent; }
 long long evo_pb_video_late_skips(void) { return video_late_skips; }   /* JELLY5_AVLATE_V1 */
+void evo_pb_reset_late_skips(void) { video_late_skips = 0; }            /* JELLY5_AVLATE_V5 */
 double evo_pb_video_fps(void)       { return video_fps; }
 int evo_pb_active_backend(void)     { return (int)evo_vdec_active(g_vdec); }
 

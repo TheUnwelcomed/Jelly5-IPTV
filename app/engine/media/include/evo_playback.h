@@ -49,6 +49,7 @@ void   evo_pb_set_av_offset(double seconds);  /* Jelly5: audio delay, s (>0: sou
 double evo_pb_video_clock_s(void);    /* raw video presentation clock (s)    */
 long long evo_pb_video_keys_sent(void); /* keyframes handed to the decoder */
 long long evo_pb_video_late_skips(void); /* JELLY5_AVLATE_V1: pictures skipped as late */
+void evo_pb_reset_late_skips(void);     /* JELLY5_AVLATE_V5: a new stream counts from 0 */
 double evo_pb_video_fps(void);        /* 0 until a stream is open            */
 void   evo_pb_queue_depth(int *vpkts, int *apkts, int *ablocks);  /* debug overlay */
 int    evo_pb_active_backend(void);   /* evo_vdec_backend of the live decoder */

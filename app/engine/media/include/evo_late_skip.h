@@ -23,13 +23,20 @@
  * live channel a decoder cannot keep up with.
  *
  * A catch-up runs from its first skipped picture until the picture is back
- * with the sound. The rules:
+ * with the sound: under EVO_LATE_SKIP_DONE_S behind it. The rules:
  *  1. A picture more than EVO_LATE_SKIP_S behind the sound is skipped, at most
  *     EVO_LATE_SKIP_MAX in a row; then one is shown, and the next run begins.
  *     The picture on screen is the decoder's own memory, borrowed, not copied
  *     (pp_playback_push_frame), and the 4th picture received after it can
  *     reuse that memory, in both decoders (FFmpeg's ring of 4 frames; the
  *     native pool of 8 slots, 4 pictures deep). Two in a row keep one to spare.
+ *     Once a catch-up has begun, a picture more than EVO_LATE_SKIP_DONE_S
+ *     behind still counts as late. Ending as soon as the lag read under
+ *     EVO_LATE_SKIP_S left the picture 0.12 to 0.20 s behind the sound for
+ *     minutes, against 0.04 s or less with the picture in step (Live TV,
+ *     2026-11-29): between its steps the sound clock reads short (rule 2), so
+ *     the first reading under the threshold came with the lag still above it.
+ *     0.15 s shows on lips.
  *  2. The sound clock moves when a block is handed to the port, in steps of up
  *     to ~0.2 s, and stands still between them. So a picture counts as late
  *     only once the lag has read late without a break for
@@ -81,6 +88,7 @@ extern "C" {
 #endif
 
 #define EVO_LATE_SKIP_S           0.15  /* s behind the sound: late */
+#define EVO_LATE_SKIP_DONE_S      0.06  /* s behind the sound: a catch-up that has begun is over */
 #define EVO_LATE_SKIP_HOLD_S      0.35  /* s of reading late without a break before the first skip */
 #define EVO_LATE_SKIP_MAX         2     /* skips in a row, then one picture is shown */
 #define EVO_LATE_SKIP_PROBE       12    /* pictures of a catch-up before its speed is judged */
@@ -204,7 +212,9 @@ static inline int evo_late_skip_step(evo_late_skip *s, double behind_s, int64_t 
                                      double speed, int sound_settled, double now_s,
                                      evo_late_skip_note *note)
 {
-    const int late = sound_settled && behind_s > EVO_LATE_SKIP_S;
+    /* rule 1: late from EVO_LATE_SKIP_S; once a catch-up has begun, until it is
+     * under EVO_LATE_SKIP_DONE_S */
+    const int late = sound_settled && behind_s > (s->on ? EVO_LATE_SKIP_DONE_S : EVO_LATE_SKIP_S);
 
     note->reanchor = 0;
     note->what = EVO_LATE_NOTE_NONE;
