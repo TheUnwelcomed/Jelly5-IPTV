@@ -140,11 +140,19 @@ int main()
                        has("\"AllowAudioStreamCopy\":true");
     const bool copied = pb.play_method == "DirectStream" && pb.url.find("/master.m3u8?") != std::string::npos &&
                         pb.transcode_reasons == "DirectPlayError" && pb.live_stream_id == "ls1";
+    /* JELLY5_LIVEREMUX_V6: Maks kvalitet's cap (8 Mbit/s here) stays on a channel played
+     * directly, and a channel's remux is asked for without it */
+    tv.playback_info("ch1", 0, -1, -2, &pb, 8000000, std::string(), true);
+    const bool capped = has("\"MaxStreamingBitrate\":8000000");
+    tv.playback_info("ch1", 0, -1, -2, &pb, 8000000, std::string(), true, std::string(), true);
+    const bool uncapped = !has("8000000") && has("\"MaxStreamingBitrate\":200000000") &&
+                          has("\"MaxStaticBitrate\": 200000000") && pb.play_method == "DirectStream";
     jf::s_remux_codec = "mpeg2video";   /* HLS does not carry it: the server encodes */
     tv.playback_info("ch1", 0, -1, -2, &pb, 0, std::string(), true, std::string(), true);
     const bool encoded = pb.play_method == "Transcode";
-    std::printf("REMUX plain %d asked %d copied %d encoded %d\n", plain, asked, copied, encoded);
-    if (!plain || !asked || !copied || !encoded) {
+    std::printf("REMUX plain %d asked %d copied %d capped %d uncapped %d encoded %d\n", plain, asked, copied,
+                capped, uncapped, encoded);
+    if (!plain || !asked || !copied || !capped || !uncapped || !encoded) {
         std::printf("FAIL: the live remux's request or its answer\n");
         return 1;
     }

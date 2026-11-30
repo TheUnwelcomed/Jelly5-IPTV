@@ -19,6 +19,7 @@ message:
 | JELLY5_LIVECUSHION_V1 | a live channel played directly refills 2 s at its first rebuffer, 3 s at the next within 120 s, then 4 s (it was 2 s each time: on a feed that comes in bursts, eight rebuffers in 190 s); a playlist keeps 3 s, the open keeps 2 s |
 | JELLY5_LIVECUSHION_V2 | and on, while the rebuffers go on: a channel played directly to 6 s, then 8 s; a playlist (the server's remux or transcode) 3, 4, 6, then 8 s; each refill may wait twice its cushion. On 2026-11-29 Cartoon Network's feed came at about 0.6x real time all evening, and all three ways starved every 10-20 s on 3-4 s refills: on a feed that slow the wait is the same in total, and twice the cushion is half as many stops. The engine ends a refill early when a queue is full |
 | JELLY5_LIVECUSHION_V3 | a live refill that began in a pause of the feed gives itself its whole time again, once, when packets come back after a gap of 2 s or more. It let the player go at the first packet back with nothing held (`deadline packets=0 held_ms=0`), so the picture moved for a moment and the player stopped again: a second rebuffer for the same pause. On 2026-11-29 (Cartoon Network HD, its feed pausing for 8 to 17 s) nine refills ended so, played directly, through the server's remux and transcoded |
+| JELLY5_LIVECUSHION_V4 | a live channel keeps its refill step between stalls, one step down for every ten minutes without one, where it went back to the first after 120 s. On 2026-11-29 Cartoon Network West played directly stopped at 8, 444, 744 and 1171 s, each a "rebuffer #1" with a 2 s refill, where a phone and a browser, further behind live, play it through. Now each takes the next step, and the player ends up about as far behind live as they are. The rule is `app/src/live_cushion.h`, tested by `app/tests/host/livecushion.sh` |
 | JELLY5_LIVERETRY_V1 | a channel whose first open fails at once (within 5 s) is asked for once more, 1.5 s later, before the error shows. On 2026-11-29 the first play after a restart got HTTP 500 from the server in 0.7 s; asked for again 3 s later, it played in 1.3 s |
 | JELLY5_LIVETIMEOUT_V2 | a live channel played directly waits 20 s for its next bytes before its connection reconnects, not 5 s (FFmpeg's `rw_timeout` and tcp's own `timeout`, which its reads wait for). On 2026-11-29 Cartoon Network's feed paused for 5 to 11 s at a time and then caught up in a burst, while the stack's proxy saw nothing wrong. Each pause past 5 s was a reconnect, and a reconnect starts 20000 bytes before the end of what the server has, which in a pause is where the old connection was: it brought nothing sooner, only those bytes again. That was four to five splices a minute, the hardware decoder refusing keyframes after five, and *Automatisk* over to the server's remux after three. The open and the probe keep their 12 s deadlines; a playlist keeps 5 s |
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
@@ -31,14 +32,17 @@ message:
 | JELLY5_LIVEREMUX_V2 | the same switch's *Automatisk* (Automatic): a channel plays directly, and goes over to the server's remux once reconnects have spliced it three times within two minutes (each at least 10 s after the last one counted); once its remux has played (V4), it starts there for as long as Jelly5 runs (V5: only a remux *Automatisk* chose). *Alltid* (Always) goes there at once, *Av* (Off) never; off at first. The rule is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 | JELLY5_LIVEREMUX_V4 | a remux that does not play goes back to direct play. One that never opens, shows no picture in 30 s or breaks off for good ends without the error screen: the channel plays directly, and its remux is not tried again for five minutes. *Automatisk* goes over only once the remux is ready, not when the buffer runs low, and stays direct when the server cannot make it. A channel starts on the remux next time only after its remux has played. On 2026-11-29 (Cartoon Network) the switch came with 0.5 s buffered, the remux did not open in 20 s, twice, and the channel stayed on it for the session. The memory is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 | JELLY5_LIVEREMUX_V5 | *Automatisk* remembers only the channels it moved to the server's remux itself. On 2026-11-29 Cartoon Network had played through the remux under *Alltid*, and then started there under *Automatisk* too, as if it had kept reconnecting, and stalled there every half minute. The rule is `live_remux::starts_on_remux` and `remembers`, tested by `app/tests/host/remuxauto.sh` |
+| JELLY5_LIVEREMUX_V6 | a channel's remux is asked for without the *Maks kvalitet* cap, as its direct play is: the remux copies the channel's own video, the bits direct play brings. With the cap, a channel whose source says more than it (an M3U tuner's channel often says 20 Mbit/s) came back as a 720p transcode, 5 of the 15 remuxes asked for from 2026-11-29 on (`Transcode ContainerBitrateExceedsLimit`, Cartoon Network HD and Boomerang), 6 to 12 s to start and made on the server's processor. Tested by `app/tests/host/routes.sh` |
+| JELLY5_LIVEOUTAGE_V1 | a channel played through the server's remux waits out the server's outages: a playlist reload or a segment whose connection is refused, reset, timed out or answered with a 5xx is asked for again every second for up to 30 s, while the picture plays on from what is held; a stop ends the wait at once, and an answer from the server (a 404, a refused token) is not waited for. The server's address refused every connection for 10 to 14 s at least six times between 2026-11-29 19:32 and 2026-11-30 01:29. The direct stream cannot ride that over (Jellyfin starts a reconnected live stream at its live point: +8.10 s on Cartoon Network HD, +10.58 s on Cartoon Network West), but the remux keeps its last 40 segments, and on 2026-11-29 one fetched the 17.5 s it had missed in a 13.8 s outage and played on where it was. The rule is `app/engine/media/include/evo_live_outage.h`, tested by `app/tests/host/liveoutage.sh` |
+| JELLY5_LIVEDEEP_V1 | the first open of a channel's remux starts at the oldest segment its playlist holds (FFmpeg's `live_start_index` 0), not three from the end: with 1 s segments that was a 3 s cushion, and a remux went over to mid-play stopped 3.4, 9.8 and 10.5 s in (2026-11-29). A remux started with the channel (*Alltid*) has the provider's opening backlog in its playlist (the stack's proxy logged new connections starting 6 to 29 s back; direct play held 13 to 14.5 s within seconds of opening), and that is now the cushion, as a phone keeps one. A reopen joins near the live point as before, rather than show again what was seen |
 
-V5 to V8, AVSTART_V1, SPLICE_V1, HWWATCH_V2 to V5, PICSIZE_V1, LIVECUSHION_V1 to V3 and LIVETIMEOUT_V2 act only where the late-picture skip does: live TV,
+V5 to V8, AVSTART_V1, SPLICE_V1, HWWATCH_V2 to V5, PICSIZE_V1, LIVECUSHION_V1 to V4, LIVETIMEOUT_V2, LIVEOUTAGE_V1 and LIVEDEEP_V1 act only where the late-picture skip does: live TV,
 as Settings, Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
 (JELLY5_LIVETIMEOUT_V1, reconnecting a live channel after 3 s of silence instead of 5, was taken out
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
 a splice. V2 goes the other way.)
 
-LIVEREMUX_V1 to V5 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0. Both
+LIVEREMUX_V1 to V6 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0. Both
 switches are in Settings' Direkte-TV section (Live TV), in every build; Diagnostikk keeps the log's.
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
@@ -125,7 +129,8 @@ What to read in the log:
   (Settings)`): at every open and seek, which way the switch is.
 - `picture 7.63 s behind the sound - 412 packet(s) cut, on to the keyframe 7.41 s ahead`: the cut (V6).
 - `P8_03_REBUFFER target_ms=3000` (then 4000, 6000, 8000) beside `starving at ... rebuffer #2`: the
-  cushion growing (LIVECUSHION_V1, V2).
+  cushion growing (LIVECUSHION_V1, V2). Stalls minutes apart keep climbing (`rebuffer #2`, `#3` ...)
+  where they went back to `#1` after 120 s; ten minutes without one takes a step back (V4).
 - `nuvio: live: the channel did not open (0.7 s) - asking for it once more`, then `jelly5: <channel>
   again - it did not open`: the one retry (LIVERETRY_V1). After a rebuffer, a catch-up should read under about 0.25 s behind, or
   there should be none (V7); it read 0.37-0.50 s before.
@@ -188,7 +193,7 @@ What to read in the log:
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
 
-## Remuxing live TV on the server (LIVEREMUX_V1 to V5)
+## Remuxing live TV on the server (LIVEREMUX_V1 to V6, LIVEOUTAGE_V1, LIVEDEEP_V1)
 
 Settings, Direkte-TV, *Pakk om på serveren* (from the next channel):
 
@@ -213,19 +218,24 @@ then answers with the device profile's HLS (MPEG-TS segments, 1 s asked for), an
 video when it is H.264 or HEVC; AAC, AC-3 and E-AC-3 sound is copied too, other sound is encoded (cheap).
 Only direct play off is not enough: Jellyfin makes that a progressive remux over plain HTTP, which the
 stack's wrapper does not take to its stock remux. Leave the switch off for channels with MPEG-2 or VC-1
-video: HLS does not carry them, so the server encodes them. Keep *Maks kvalitet* on automatic: a cap below
-the channel's bitrate makes the server encode, as it does without the switch.
+video: HLS does not carry them, so the server encodes them. The remux is asked for without the *Maks
+kvalitet* cap (V6): it carries what direct play carries, and with the cap a channel whose source says
+20 Mbit/s came back encoded at 720p.
 
 On Unwelcomed-IPTV the job goes the way a browser's remux does: `ffmpeg-wrapper.sh` takes an HLS job
 with no `file:` in its arguments (a transcode has one, in `-profile:v:0`) to its WEBFRONT route: stock
 ffmpeg, `omit_endlist+delete_segments`, 40 segments, `-copyts` left out (LIVE_TS_JUMP_V1).
 
 What it changes: a dropped connection to the server resumes in the segment it broke off in, where the
-raw stream started over at the server's live point (a jump in the content, which SPLICE_V1 cuts). What
-it costs: the start waits for the server's first segment, and each channel change starts a new job on
-the server. At the start the player is close behind the live edge, so a few short rebuffers in the
-first minute are expected (the capped transcode of 2026-11-29 had five in 45 s, then none); the player
-falls back far enough that the server's 40 segments carry it.
+raw stream started over at the server's live point (a jump in the content, which SPLICE_V1 cuts). An
+outage of the server's address is waited out, a request at a time, for up to 30 s each (LIVEOUTAGE_V1),
+and the player plays on from what it holds. It holds the provider's opening backlog: a remux started
+with the channel (*Alltid*) plays from the oldest segment of its playlist (LIVEDEEP_V1), so it sits as
+far behind live as a phone does, and rides over the feed's pauses and the server's outages as a phone
+does. What it costs: the start waits for the server's first segment, and each channel change starts a
+new job on the server. A remux *Automatisk* goes over to while a channel plays has no backlog to start
+from (the server's live stream was opened earlier), so it starts with what it made while it was made
+ready, and its first rebuffers build the rest (LIVECUSHION_V4).
 
 What to read in the log:
 
@@ -249,14 +259,24 @@ What to read in the log:
 - On the server, the job's FFmpeg log starts with `Wrapper WEBFRONT: stock + omit_endlist + list=40`
   and has `-codec:v:0 copy`.
 - No `stream spliced by a reconnect` lines while it plays: a playlist is not marked.
+- `bc P8_01c4_LIVE_START the oldest segment the playlist holds` as a channel's remux opens: it starts
+  from the backlog (LIVEDEEP_V1). `buf=` in the 5-s lines then reads well over the 3 s it did.
+- `nuvio: live: the server did not answer for the next segment (Connection refused) - asked again every
+  1 s for up to 30 s while the picture plays on from what is held`, then `the server answered again after
+  12.4 s (13 tries) - the stream goes on where it was`: an outage waited out (LIVEOUTAGE_V1). `did not
+  answer in 30.0 s ... left to the demuxer`: one that went on longer, handled as before.
 
 The console test:
 
-1. *Maks kvalitet* on automatic, the switch *Alltid*, *Tøm loggen*, *Sett et merke i loggen*. Play a
-   channel that stalls by itself (Nicktoons, Cartoon Network) for 10 minutes. Pass: the lines above,
-   after the first minute no rebuffers and no jumps in the content, `av=` near 0.
-2. Cut the console's network for about 10 s. Pass: it goes on where it was after the rebuffer, with
-   no jump (a cut longer than the server's window jumps to the live edge, at a segment's start).
+1. The switch *Alltid*, *Tøm loggen*, *Sett et merke i loggen*. Play a channel that stalls by itself
+   directly (Cartoon Network West) for 15 minutes. Pass: `live remux asked` with `DirectStream` in the
+   play line (not `Transcode`, whatever *Maks kvalitet* says: V6), `P8_01c4_LIVE_START` at the open,
+   `buf=` past 10 s within the first half minute, then no rebuffers and no jumps in the content, `av=`
+   near 0.
+2. Cut the console's network for about 12 s (or wait for the server's own outage). Pass: the picture
+   plays on through it from what is held; the log has `the server did not answer`, then `answered again
+   after`, and no jump in the content after it (a cut longer than the server's 40 s window jumps to the
+   live edge, at a segment's start).
 3. Change channel five times. Pass: each one opens; on the server no job is left running for a
    channel that was left.
 4. The same channel with the switch *Av*, for comparison: the log of each run is what to keep.

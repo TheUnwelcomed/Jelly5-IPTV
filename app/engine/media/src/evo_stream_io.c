@@ -6,6 +6,8 @@
  */
 #include "evo_stream_io.h"
 #include "evo_direct_mem.h"
+#include "evo_boot_trace.h"
+#include "evo_live_outage.h"   /* JELLY5_LIVEOUTAGE_V1 */
 
 #ifdef EVO_APP_MODULE
 extern void pp_stage_bc(const char *stage_id, const char *detail);
@@ -214,6 +216,9 @@ char nuvio_stream_headers[4096];
 char nuvio_stream_user_agent[512];
 /* Jelly5: the stream is a live channel (the request says so; its URL may not). */
 int nuvio_stream_live;
+/* JELLY5_LIVEDEEP_V1: 1 for the first open of a live channel's play, 0 for a reopen
+ * (the player sets it before each open; see evo_stream_io_apply_network_options). */
+int nuvio_stream_live_deep;
 /* evo_playback.c: 1 when the live fixes do not act on this stream (Settings,
  * Direkte-TV, Hopp over sene bilder); set before the open. */
 int evo_pb_late_skip_off(void);
@@ -235,21 +240,89 @@ int evo_pb_late_skip_off(void);
 static int (*sio_default_io_open)(struct AVFormatContext *s, AVIOContext **pb,
                                   const char *url, int flags, AVDictionary **options);
 
+/* One open with the caller's options (left as they were) and the receive buffer;
+ * what the protocol did not take replaces *left. */
+static int sio_open_once(struct AVFormatContext *s, AVIOContext **pb, const char *url, int flags,
+                         const AVDictionary *given, AVDictionary **left)
+{
+    AVDictionary *o = NULL;
+    if (given)
+        av_dict_copy(&o, given, 0);
+    av_dict_set(&o, "recv_buffer_size", "1048576", 0);
+    const int ret = sio_default_io_open(s, pb, url, flags, &o);
+    av_dict_free(left);
+    *left = o;
+    return ret;
+}
+
+#ifdef NUVIO_APP
+/* JELLY5_LIVEOUTAGE_V1 (evo_live_outage.h has the why): a connection the HLS
+ * demuxer of a live channel opens by itself - a playlist reload or a segment, not
+ * the open's own first connection - with the live fixes on. */
+static int sio_live_hls_sub_open(const struct AVFormatContext *s, AVIOContext **pb)
+{
+    return nuvio_stream_live && !evo_pb_late_skip_off() && s && pb != &s->pb && s->iformat &&
+           s->iformat->name && strcmp(s->iformat->name, "hls") == 0;
+}
+
+/* Wait `seconds` in tenths, unless a stop or a deadline (the interrupt callback)
+ * comes first. -> 1 when one came. */
+static int sio_wait_interruptible(const struct AVFormatContext *s, double seconds)
+{
+    const AVIOInterruptCB *cb = &s->interrupt_callback;
+    const int tenths = (int)(seconds * 10.0 + 0.5);
+    for (int i = 0; i < tenths; i++) {
+        if (cb->callback && cb->callback(cb->opaque))
+            return 1;
+        usleep(100 * 1000);
+    }
+    return cb->callback && cb->callback(cb->opaque);
+}
+#endif
+
 static int sio_io_open(struct AVFormatContext *s, AVIOContext **pb, const char *url,
                        int flags, AVDictionary **options)
 {
-    AVDictionary *o = NULL;
-    if (options && *options)
-        av_dict_copy(&o, *options, 0);
-    av_dict_set(&o, "recv_buffer_size", "1048576", 0);
-    int ret = sio_default_io_open(s, pb, url, flags, &o);
+    AVDictionary *left = NULL;
+    int ret = sio_open_once(s, pb, url, flags, options ? *options : NULL, &left);
+#ifdef NUVIO_APP
+    /* JELLY5_LIVEOUTAGE_V1: the server away - asked again until it answers, while
+     * the player plays from what it holds. Never the URL in the log: it carries the
+     * token. */
+    if (ret < 0 && evo_live_outage_error(ret) && sio_live_hls_sub_open(s, pb)) {
+        const double began = sio_now_seconds();
+        const char *what = evo_stream_io_url_is_playlist(url) ? "playlist" : "segment";
+        char why[64];
+        int tries = 1;
+        av_strerror(ret, why, sizeof why);
+        evo_bt("nuvio: live: the server did not answer for the next %s (%s) - asked again every %.0f s for up "
+               "to %.0f s while the picture plays on from what is held", what, why, EVO_LIVE_OUTAGE_EVERY_S,
+               EVO_LIVE_OUTAGE_WAIT_S);
+        while (ret < 0 && evo_live_outage_again(ret, sio_now_seconds() - began)) {
+            if (sio_wait_interruptible(s, EVO_LIVE_OUTAGE_EVERY_S)) {
+                ret = AVERROR_EXIT;   /* a stop, or the open's own deadline */
+                break;
+            }
+            ret = sio_open_once(s, pb, url, flags, options ? *options : NULL, &left);
+            tries++;
+        }
+        if (ret >= 0) {
+            evo_bt("nuvio: live: the server answered again after %.1f s (%d tries) - the stream goes on where it was",
+                   sio_now_seconds() - began, tries);
+        } else if (ret != AVERROR_EXIT) {
+            av_strerror(ret, why, sizeof why);
+            evo_bt("nuvio: live: the server did not answer in %.1f s (%s, %d tries) - the %s is left to the demuxer",
+                   sio_now_seconds() - began, why, tries, what);
+        }
+    }
+#endif
     if (options) {
         /* FFmpeg leaves the options a protocol did not take in *options; keep
          * that contract for the caller (the demuxer frees the dictionary). */
         av_dict_free(options);
-        *options = o;
+        *options = left;
     } else {
-        av_dict_free(&o);
+        av_dict_free(&left);
     }
     return ret;
 }
@@ -362,6 +435,25 @@ void evo_stream_io_apply_network_options(AVDictionary **opts, const char *url)
         av_dict_set(opts, "rw_timeout", "20000000", 0);
         av_dict_set(opts, "timeout", "20000000", 0);
     }
+    /*
+     * JELLY5_LIVEDEEP_V1: a live channel's HLS (the server's remux) starts at the
+     * oldest segment its playlist holds, not three from the end (FFmpeg's
+     * live_start_index -3). The provider starts each new connection some way back
+     * and sends that at once (the stack's proxy logged 6 to 29 s on 2026-11-30;
+     * Jelly5's direct play held 13 to 14.5 s within seconds of opening), and a
+     * remux started with the channel (Pakk om på serveren: Alltid) cuts it into
+     * segments as fast as it comes. A phone's player stays three of its 6 s
+     * segments behind the newest and rides over the server's outages and the
+     * feed's pauses on that. Jelly5 asks for 1 s segments, so three from the end
+     * was a 3 s cushion: a remux it went over to while a channel played stopped
+     * 3.4, 9.8 and 10.5 s in (2026-11-29, Cartoon Network HD), another 3.9 and
+     * 11.9 s in (Cartoon Network West). From the oldest, all the backlog is the
+     * cushion. Only the first open of a channel's play: a reopen (after the
+     * connection broke off, or for the software decoder) joins the channel near
+     * where it airs, as it did, rather than showing again what was seen.
+     */
+    if (live && evo_stream_io_url_is_playlist(url) && nuvio_stream_live_deep && !evo_pb_late_skip_off())
+        av_dict_set(opts, "live_start_index", "0", 0);
 #endif
 
     /*
@@ -456,6 +548,9 @@ int evo_stream_io_open(const char *path,
         const AVDictionaryEntry *rw = av_dict_get(opts, "rw_timeout", NULL, 0);
         if (rw && strcmp(rw->value, "5000000") != 0)
             SIO_BC("P8_01c3_RW_TIMEOUT", rw->value);
+        /* JELLY5_LIVEDEEP_V1: a channel's remux from its oldest segment, in the log */
+        if (av_dict_get(opts, "live_start_index", NULL, 0))
+            SIO_BC("P8_01c4_LIVE_START", "the oldest segment the playlist holds");
     } else {
         /* Prime the kernel storage controller for sequential read-ahead */
         SIO_BC("P8_01c_PREFETCH", "open+fadvise");

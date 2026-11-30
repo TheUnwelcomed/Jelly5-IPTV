@@ -31,6 +31,7 @@
 #include "nuvio_session.h"
 #include "nuvio_subs.h"
 #include "live_remux.h"
+#include "live_cushion.h"
 #include "ui_canvas.h"
 #include "ui_image.h"
 #include "ui_text.h"
@@ -76,6 +77,7 @@ extern pp_playback g_pp_pb;
 extern char nuvio_stream_headers[4096];
 extern char nuvio_stream_user_agent[512];
 extern "C" int nuvio_stream_live;   /* evo_stream_io: a live channel's open options */
+extern "C" int nuvio_stream_live_deep;   /* ...and its first open's (JELLY5_LIVEDEEP_V1) */
 /* Which EVO screen is up. The engine's decode, audio and subtitle threads
  * park unless it is the player (2): EVO's screen manager set it on entering
  * its player screen, and nothing else does. */
@@ -876,6 +878,7 @@ void open_source(Session &s, int index, double at)
     s.req.start_position = at;
     std::snprintf(nuvio_stream_headers, sizeof nuvio_stream_headers, "%s", src.headers.c_str());
     std::snprintf(nuvio_stream_user_agent, sizeof nuvio_stream_user_agent, "%s", src.user_agent.c_str());
+    nuvio_stream_live_deep = 0;   /* JELLY5_LIVEDEEP_V1: not the play's first open */
     s.opened = s.started = s.failed = false;
     s.error.clear();
     s.last_pts = INT64_MIN;
@@ -1185,6 +1188,7 @@ static void reopen_at(Session &s, double at)
     s_pb->stopPlayback();
     reset_subtitles(s, true, playing_source(s.req));
     s.req.start_position = at;
+    nuvio_stream_live_deep = 0;   /* JELLY5_LIVEDEEP_V1: not the play's first open */
     s.opened = s.started = s.failed = false;
     s.error.clear();
     s.last_pts = INT64_MIN;
@@ -1350,6 +1354,9 @@ extern "C" void nuvio_player_run(const char *json)
     s.keep_subs_pending = s.req.source_index == 0 && s.req.prefs.keep_subtitle != 0;
     std::snprintf(nuvio_stream_headers, sizeof nuvio_stream_headers, "%s", s.req.headers.c_str());
     nuvio_stream_live = s.req.live ? 1 : 0;
+    /* JELLY5_LIVEDEEP_V1: the server's remux of a channel starts at its oldest segment
+     * on this open only; a reopen (reopen_at, open_source) joins near where it airs */
+    nuvio_stream_live_deep = s.req.live ? 1 : 0;
     std::snprintf(nuvio_stream_user_agent, sizeof nuvio_stream_user_agent, "%s", s.req.user_agent.c_str());
 
     const bool headless = s_headless;
@@ -1602,7 +1609,11 @@ extern "C" void nuvio_player_run(const char *json)
                 s.vq_empty_since = now;
             } else if (now - s.vq_empty_since >= 0.15) {
                 static const int64_t kRefillUs[] = {3000000, 6000000, 10000000};
-                if (now - s.last_rebuffer_at > 120)
+                /* JELLY5_LIVECUSHION_V4 (live_cushion.h): a live channel keeps its step,
+                 * one down for every ten minutes without a stall */
+                if (s.req.live && !evo_pb_late_skip_off())
+                    s.rebuffers = live_cushion::step_after(s.rebuffers, now - s.last_rebuffer_at);
+                else if (now - s.last_rebuffer_at > 120)
                     s.rebuffers = 0;
                 /* Live: the stream comes no faster than it airs, so every second of
                  * cushion is a second more behind for as long as the channel plays. */
