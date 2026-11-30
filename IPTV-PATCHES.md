@@ -10,9 +10,16 @@ message:
 | JELLY5_AVLATE_V3 | two in a row, then one shown; the skipping stands down when the pictures cannot come faster than the sound plays, waits while a jump in the sound's timestamps is unheard, starts over after a seek or a pause, and moves the presentation clock with the picture when a run ends; the decision is in `app/engine/media/include/evo_late_skip.h`, tested by `app/tests/host/lateskip.sh` |
 | JELLY5_AVLATE_V4 | live streams only: a channel the player opened as live (Jellyfin's IsInfiniteStream or a LiveStreamId); films, episodes, music and recordings are never skipped, so the slow decoders they can bring (AV1 on the CPU, heavy 4K) never meet it |
 | JELLY5_AVLATE_V5 | a catch-up, once begun, goes on until the picture is under 0.06 s behind the sound (it stopped under 0.15 s and left the picture 0.12 to 0.20 s behind for minutes); `lateskip=` in the log counts from 0 for each stream |
-| JELLY5_LIVETIMEOUT_V1 | a live channel played directly reconnects after 3 s of silence instead of 5, so the buffer has to last 2 s less |
-| JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s (a 1080p60 channel froze that long after a reconnect spliced its stream) |
+| JELLY5_AVLATE_V6 | a picture more than 1 s behind the sound (after a splice) is not raced there in runs of two: the queued pictures up to the keyframe at the sound are dropped, and the picture holds until the sound reaches it (it was 4 s of the picture racing to make up 7.6 s) |
+| JELLY5_SPLICE_V1 | after FFmpeg's http layer reconnects, a live stream starts over in the middle of a group of pictures; from there the decoder gets nothing until a whole keyframe (at most 3 s), so it neither makes damaged pictures of them nor, as the hardware decoder did three times, refuses everything after |
+| JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
+
+V5, V6, SPLICE_V1 and HWWATCH_V2 act only where the late-picture skip does: live TV, and in a diagnostic
+build as Settings' *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
+(JELLY5_LIVETIMEOUT_V1, reconnecting a live channel after 3 s of silence instead of 5, was taken out
+again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
+a splice.)
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
 diagnostic log is opt-in at build time and not meant for a release build.
@@ -53,7 +60,8 @@ FTP).
   Off for everyday use: then no file is written.
 - *Hopp over sene bilder* (Skip late pictures): *Bare direkte-TV* (Live TV only: as without the
   switch), *All avspilling* (All playback: films and episodes too, only to test it there) or *Av* (Off),
-  from the next playback; the A/B switch for test 0.
+  from the next playback; the A/B switch for test 0. It switches the cut, the keyframe wait after a
+  reconnect and the watchdog's refused keyframes (V6, SPLICE_V1, HWWATCH_V2) with the skip.
 - *Sett et merke i loggen* (Put a mark in the log): a line `===== MARK 1: late-picture skip on,
   utc=... =====`, to find each test run, and its time to find it in the server's logs.
 - *Tøm loggen* (Clear the log): the file emptied, to start a test with nothing else in it.
@@ -71,7 +79,11 @@ What to read in the log:
 - In the line every 5 s: `av=`, the picture minus the sound as the player reads them (negative: the
   picture is behind), and `lateskip=`, the pictures skipped so far (`lateskip=0(off)` while Settings
   has the skip off).
-- `late-picture skip on` or `OFF (Settings)`: at every open and seek, which way the switch is.
+- `late-picture skip, splice and decoder guards live TV only - on for this stream` (or `OFF
+  (Settings)`): at every open and seek, which way the switch is.
+- `picture 7.63 s behind the sound - 412 packet(s) cut, on to the keyframe 7.41 s ahead`: the cut (V6).
+- `stream spliced by a reconnect - 37 packet(s) dropped up to the next keyframe`: the keyframe wait
+  after a reconnect; `with no keyframe in sight, fed on` when it gave up after 3 s.
 - `live: open <channel> LiveStreamId=... utc=...` and `live: stop LiveStreamId=... utc=...`: the
   channel's stream by the id Jellyfin and the stack's helpers log it under (`clean-transcodes2.sh`
   writes `LiveStreamId=...` too); grep both logs for it. utc= is the console's clock in epoch seconds

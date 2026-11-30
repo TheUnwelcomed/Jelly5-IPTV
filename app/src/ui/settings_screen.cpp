@@ -622,6 +622,7 @@ void SettingsScreen::draw(double, float dt)
         T("Jelly5 er fri programvare (GPL-3.0) og bygger på EVO Player og Nuvio PS5.")};
 #ifdef JELLY5_AVDIAG
     notes.push_back(T("Diagnoseloggen er /data/evoplayer/jelly5-diag.log på konsollen; hent den med FTP."));
+    notes.push_back(T("Hopp over sene bilder styrer også kuttet etter en gjentilkobling og vakten over maskinvaredekoderen på direkte-TV."));
 #endif
     if (seerr_service::config().enabled && seerr_service::config().tmdb_images)
         notes.push_back(T("Bilder rett fra TMDB: PS5-en henter Seerr-bildene fra TMDB, som da ser IP-adressen din."));

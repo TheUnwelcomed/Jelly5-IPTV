@@ -387,6 +387,8 @@ const std::unordered_map<std::string, const char *> &english_table()
         {"Bare direkte-TV", "Live TV only"}, {"All avspilling", "All playback"},
         {"Diagnoseloggen er /data/evoplayer/jelly5-diag.log på konsollen; hent den med FTP.",
          "The diagnostic log is /data/evoplayer/jelly5-diag.log on the console; fetch it over FTP."},
+        {"Hopp over sene bilder styrer også kuttet etter en gjentilkobling og vakten over maskinvaredekoderen på direkte-TV.",
+         "Skip late pictures also switches the cut after a reconnect and the hardware decoder watch on live TV."},
     };
     return t;
 }
