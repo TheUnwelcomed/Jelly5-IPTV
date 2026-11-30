@@ -21,8 +21,9 @@ message:
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
 | JELLY5_LIVEREMUX_V1 | Settings, Direkte-TV, *Pakk om på serveren* (Remux on the server): a channel comes as the server's HLS with its video copied, not as the server's raw live stream, so a dropped connection picks up in the segment it broke off in instead of starting over at the live point (a splice); a playlist's reconnect is not taken for a splice |
-| JELLY5_LIVEREMUX_V2 | the same switch's *Automatisk* (Automatic): a channel plays directly, and goes over to the server's remux once reconnects have spliced it three times within two minutes (each at least 10 s after the last one counted); once its remux has played (V4), it starts there for as long as Jelly5 runs. *Alltid* (Always) goes there at once, *Av* (Off) never; off at first. The rule is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
+| JELLY5_LIVEREMUX_V2 | the same switch's *Automatisk* (Automatic): a channel plays directly, and goes over to the server's remux once reconnects have spliced it three times within two minutes (each at least 10 s after the last one counted); once its remux has played (V4), it starts there for as long as Jelly5 runs (V5: only a remux *Automatisk* chose). *Alltid* (Always) goes there at once, *Av* (Off) never; off at first. The rule is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 | JELLY5_LIVEREMUX_V4 | a remux that does not play goes back to direct play. One that never opens, shows no picture in 30 s or breaks off for good ends without the error screen: the channel plays directly, and its remux is not tried again for five minutes. *Automatisk* goes over only once the remux is ready, not when the buffer runs low, and stays direct when the server cannot make it. A channel starts on the remux next time only after its remux has played. On 2026-11-29 (Cartoon Network) the switch came with 0.5 s buffered, the remux did not open in 20 s, twice, and the channel stayed on it for the session. The memory is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
+| JELLY5_LIVEREMUX_V5 | *Automatisk* remembers only the channels it moved to the server's remux itself. On 2026-11-29 Cartoon Network had played through the remux under *Alltid*, and then started there under *Automatisk* too, as if it had kept reconnecting, and stalled there every half minute. The rule is `live_remux::starts_on_remux` and `remembers`, tested by `app/tests/host/remuxauto.sh` |
 
 V5, V6, V7, SPLICE_V1, HWWATCH_V2, LIVECUSHION_V1 and V2 and LIVETIMEOUT_V2 act only where the late-picture skip does: live TV,
 as Settings, Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
@@ -30,7 +31,7 @@ as Settings, Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the pl
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
 a splice. V2 goes the other way.)
 
-LIVEREMUX_V1 to V4 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0. Both
+LIVEREMUX_V1 to V5 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0. Both
 switches are in Settings' Direkte-TV section (Live TV), in every build; Diagnostikk keeps the log's.
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
@@ -151,7 +152,7 @@ What to read in the log:
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
 
-## Remuxing live TV on the server (LIVEREMUX_V1 to V4)
+## Remuxing live TV on the server (LIVEREMUX_V1 to V5)
 
 Settings, Direkte-TV, *Pakk om på serveren* (from the next channel):
 
@@ -161,7 +162,8 @@ Settings, Direkte-TV, *Pakk om på serveren* (from the next channel):
   buffer while the app has the server make its remux ready (V3), and goes over to it once it is
   ready (V4); a rebuffer meanwhile is the one the channel has anyway. When the server cannot make it
   in time, the channel plays on directly. Once its remux has played, that channel starts there for
-  as long as Jelly5 runs. A run of reconnects during one stall counts once,
+  as long as Jelly5 runs; a channel that played through the remux because *Alltid* was on does not
+  (V5). A run of reconnects during one stall counts once,
   a lone cut of the host's :443 (or two in the two minutes) keeps direct play, and a reconnect that
   brings nothing back (the server away) is no splice, so an outage goes on retrying the direct stream.
 - *Alltid* (Always): every channel through the server's remux.

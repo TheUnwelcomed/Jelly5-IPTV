@@ -4,8 +4,8 @@
  *
  * Host test of the automatic live remux's rule (src/live_remux.h): splices fed at
  * given times, and when the channel goes over to the server's remux; the playlist
- * entry its warm-up asks for (first_entry); and the channels whose remux failed lately
- * (Failures).
+ * entry its warm-up asks for (first_entry); the channels whose remux failed lately
+ * (Failures); and where a channel starts (starts_on_remux, remembers).
  */
 #include "live_remux.h"
 
@@ -101,6 +101,27 @@ int main()
                 std::printf("FAIL Failures %s: %d\n", c.what, c.got);
                 s_failed++;
             }
+    }
+    {
+        /* V5: where a channel starts, and what Automatisk remembers */
+        using namespace live_remux;
+        struct Start { const char *what; int mode; bool moved, failed, want; } starts[] = {
+            {"Av, never", kOff, true, false, false},
+            {"Automatisk, a channel it has not moved", kAutomatic, false, false, false},
+            {"Automatisk, a channel it moved", kAutomatic, true, false, true},
+            {"Automatisk, moved but its remux failed lately", kAutomatic, true, true, false},
+            {"Alltid", kAlways, false, false, true},
+            {"Alltid, its remux failed lately", kAlways, false, true, false},
+        };
+        for (const Start &k : starts)
+            if (starts_on_remux(k.mode, k.moved, k.failed) != k.want) {
+                std::printf("FAIL starts_on_remux %s\n", k.what);
+                s_failed++;
+            }
+        if (remembers(kAlways) || remembers(kOff) || !remembers(kAutomatic)) {
+            std::printf("FAIL remembers: only what Automatisk chose\n");
+            s_failed++;
+        }
     }
     if (s_failed)
         return 1;

@@ -310,7 +310,8 @@ struct Extras {
 };
 
 /* Jelly5-IPTV, JELLY5_LIVEREMUX_V2: the channels that went over to the server's remux
- * while Jelly5 runs; with Automatisk they start there the next time. */
+ * while Jelly5 runs; with Automatisk they start there the next time (V5: only the ones
+ * Automatisk moved there itself, live_remux::remembers). */
 std::mutex s_remuxed_lock;
 std::set<std::string> s_remuxed;
 
@@ -1592,8 +1593,8 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         const int remux_mode = settings::get().local.live_remux_mode;
         const bool channel = item.type == "TvChannel";
         bool remux = channel && !direct_now &&
-                     (remux_now || ((remux_mode == 2 || (remux_mode == 1 && remuxed_before(item.id))) &&
-                                    !remux_failed_lately(item.id)));
+                     (remux_now || live_remux::starts_on_remux(remux_mode, remuxed_before(item.id),
+                                                               remux_failed_lately(item.id)));
         const bool second_try = retry_now || direct_now;   /* (LIVERETRY_V1: one retry, no more) */
         remux_now = false;
         direct_now = false;
@@ -1808,9 +1809,10 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
 
         /* JELLY5_LIVEREMUX_V4: a remux that played is where the channel starts from now on
          * with Automatisk (s_remuxed). Not before it played: on 2026-11-29 one that never
-         * opened was asked for again at each play, and failed again. */
-        if (channel && remux && action_from_result(result) != "direct" && state_from_result(result) != "error" &&
-            pos > 0.5) {
+         * opened was asked for again at each play, and failed again. V5: and only a remux
+         * Automatisk chose, not one played because Alltid was on. */
+        if (channel && remux && live_remux::remembers(remux_mode) && action_from_result(result) != "direct" &&
+            state_from_result(result) != "error" && pos > 0.5) {
             std::lock_guard<std::mutex> g(s_remuxed_lock);
             s_remuxed.insert(item.id);
         }

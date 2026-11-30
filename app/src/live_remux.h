@@ -68,6 +68,22 @@ inline bool failed_lately(const Failures &f, const std::string &id, double now_s
     return it != f.at.end() && now_s - it->second < kFailedS;
 }
 
+/* Innstillinger, Direkte-TV, Pakk om på serveren (Remux on the server). */
+constexpr int kOff = 0, kAutomatic = 1, kAlways = 2;
+
+/* JELLY5_LIVEREMUX_V5: where a channel starts. Alltid: on the server's remux. Automatisk:
+ * there only once Automatisk itself has moved the channel there while Jelly5 runs
+ * (`moved`). Av: never. None of them while the channel's remux did not play lately (V4). */
+inline bool starts_on_remux(int mode, bool moved, bool failed)
+{
+    return !failed && (mode == kAlways || (mode == kAutomatic && moved));
+}
+
+/* ...and the remux that played which Automatisk remembers: one it chose, not one Alltid
+ * chose. On 2026-11-29 Cartoon Network had played through the remux under Alltid, and then
+ * started there under Automatisk too, as if it had kept reconnecting. */
+inline bool remembers(int mode) { return mode == kAutomatic; }
+
 /* JELLY5_LIVEREMUX_V3: an HLS playlist's first line that is not a tag (Jellyfin's master
  * names its variant so), resolved against the playlist's own URL; empty when none. */
 inline std::string first_entry(const std::string &m3u, const std::string &base)
