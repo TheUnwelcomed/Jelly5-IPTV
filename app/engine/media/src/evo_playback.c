@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <libavcodec/avcodec.h>   /* JELLY5_HWWATCH_V5: FF_THREAD_* */
 #include <libavformat/avformat.h>
 #include <libavutil/frame.h>
 #include <libavutil/mathematics.h>
@@ -57,6 +58,7 @@ extern struct SwsContext  *play_sws;
 extern AVFormatContext    *play_fmt;
 
 extern evo_vdec           *g_vdec;   /* the live video decoder (A6, owned by main.c) */
+extern int                 g_vdec_force_ffmpeg;   /* JELLY5_HWWATCH_V5: the software decoder from here on */
 extern pp_playback         g_pp_pb;
 extern int                 g_first_frame_bc_done;
 
@@ -613,6 +615,7 @@ static int video_cut_to_sound(int64_t pts_us, double behind_s, double *key_s)
 #define SPLICE_WAIT_MAX_S       3.0
 #define SPLICE_WAIT_MAX_PACKETS 240
 static int     s_splice_dropped;
+static const char *s_splice_cause = "a reconnect";   /* JELLY5_HWWATCH_V5: or the decoder switch */
 static int64_t s_splice_from = AV_NOPTS_VALUE;   /* the stream's time base */
 static int64_t s_splice_last = AV_NOPTS_VALUE;
 
@@ -640,7 +643,7 @@ static int splice_drop(const AVPacket *p)
         if (at != AV_NOPTS_VALUE)
             s_splice_last = at;
         if (key || s_splice_dropped >= SPLICE_WAIT_MAX_PACKETS || span > SPLICE_WAIT_MAX_S) {
-            evo_bt("nuvio: stream spliced by a reconnect - %d packet(s) dropped %s", s_splice_dropped,
+            evo_bt("nuvio: stream spliced by %s - %d packet(s) dropped %s", s_splice_cause, s_splice_dropped,
                    key ? "up to the next keyframe" : "with no keyframe in sight, fed on");
             s_splice_wait = 0;
             return 0;
@@ -655,7 +658,106 @@ void evo_pb_live_guards_reset(void)
 {
     s_splice_wait = 0;
     s_splice_dropped = 0;
+    s_splice_cause = "a reconnect";
     s_splice_from = s_splice_last = AV_NOPTS_VALUE;
+}
+
+/*
+ * JELLY5_HWWATCH_V5: the hardware decoder gave up on a live channel, and the
+ * software decoder takes over where the stream is, instead of the channel
+ * being reopened on it. The reopen joined the channel again where it aired,
+ * with nothing to show for 3 to 11 s, and lost what the player held (Cartoon
+ * Network: 6.6 s on 2026-11-30). Here the sound plays on, the queued packets
+ * stay, and the picture holds until the first keyframe in them. The player's
+ * watchdog asks (evo_pb_video_to_software, any thread); the decode thread does
+ * it between pictures, as the decoder's only user. The hardware decoder is
+ * closed with the playback, not now: the picture on screen can still be its
+ * memory, and another thread may hold the pointer it read.
+ */
+static volatile int s_sw_wanted = 0;
+static volatile int s_sw_result = 0;   /* 1: done; -1: the software decoder did not open */
+static evo_vdec *s_vdec_retired = NULL;
+
+int evo_pb_video_to_software(void)
+{
+    evo_vdec *v = g_vdec;
+    if (!v || evo_vdec_active(v) != EVO_VDEC_BACKEND_NATIVE || video_stream_index < 0 || !play_fmt)
+        return 0;
+    s_sw_result = 0;
+    __atomic_store_n(&s_sw_wanted, 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
+int evo_pb_video_to_software_result(void) { return s_sw_result; }
+
+void evo_pb_retired_vdec_close(void)
+{
+    __atomic_store_n(&s_sw_wanted, 0, __ATOMIC_RELEASE);
+    s_sw_result = 0;
+    if (s_vdec_retired) {
+        evo_vdec_close(s_vdec_retired);
+        s_vdec_retired = NULL;
+    }
+}
+
+static void video_to_software_now(void)
+{
+    __atomic_store_n(&s_sw_wanted, 0, __ATOMIC_RELEASE);
+    if (!g_vdec || evo_vdec_active(g_vdec) != EVO_VDEC_BACKEND_NATIVE || !play_fmt || video_stream_index < 0)
+        return;
+    AVCodecParameters *par = play_fmt->streams[video_stream_index]->codecpar;
+    evo_vdec_open_params vp;
+    memset(&vp, 0, sizeof vp);
+    vp.backend = EVO_VDEC_BACKEND_FFMPEG;
+    vp.codec_id = par->codec_id;
+    vp.width = par->width;
+    vp.height = par->height;
+    vp.avctx_params = par;
+    vp.thread_count = 4;   /* as PlaybackController opens a picture of 1080p and under */
+    vp.thread_type = par->codec_id == AV_CODEC_ID_HEVC ? FF_THREAD_FRAME : FF_THREAD_SLICE;
+    vp.flag2_fast = par->codec_id == AV_CODEC_ID_HEVC;
+    vp.skip_loop_filter = EVO_VDEC_KEEP;
+    vp.skip_frame = EVO_VDEC_KEEP;
+    vp.skip_idct = EVO_VDEC_KEEP;
+    evo_vdec_backend chosen = EVO_VDEC_BACKEND_NATIVE;
+    evo_vdec *sw = evo_vdec_open(&vp, &chosen);
+    if (!sw || chosen != EVO_VDEC_BACKEND_FFMPEG) {
+        if (sw)
+            evo_vdec_close(sw);
+        s_sw_result = -1;
+        evo_bt("nuvio: the software decoder did not open in place");
+        return;
+    }
+    if (s_vdec_retired)
+        evo_vdec_close(s_vdec_retired);
+    s_vdec_retired = g_vdec;
+    g_vdec = sw;
+    g_vdec_force_ffmpeg = 1;   /* a reopen of this playback stays there */
+    s_vdec_fatal_streak = 0;
+    /* from a keyframe: the packet in hand, else the first one queued, else the next to come */
+    int dropped = 0, at = 0;
+    AVPacket *held = video_video_pending_pkt;
+    if (held && !((held->flags & AV_PKT_FLAG_KEY) && !(held->flags & AV_PKT_FLAG_CORRUPT))) {
+        av_packet_free(&video_video_pending_pkt);
+        held = NULL;
+        dropped = 1;
+    }
+    if (!held) {
+        int64_t key_pts = AV_NOPTS_VALUE;
+        at = packet_queue_find_key(&video_packet_queue, INT64_MIN, &key_pts);
+        if (at > 0) {
+            packet_queue_drop_front(&video_packet_queue, at);
+            dropped += at;
+        } else if (at < 0) {
+            s_splice_wait = 1;   /* none queued yet: wait for it as after a reconnect */
+            s_splice_dropped = 0;
+            s_splice_cause = "the switch to the software decoder";
+            s_splice_from = s_splice_last = AV_NOPTS_VALUE;
+        }
+    }
+    s_sw_result = 1;
+    evo_bt("nuvio: the software decoder took over in place - %d packet(s) dropped%s", dropped,
+           at < 0 ? ", waiting for the next keyframe" : " to the next keyframe");
 }
 
 static double evo_mono_s(void)   /* JELLY5_AVLATE_V2: a clock for the late-picture skip */
@@ -668,6 +770,8 @@ static double evo_mono_s(void)   /* JELLY5_AVLATE_V2: a clock for the late-pictu
 int decode_next_video_frame(void)
 {
     if (!video_decode_ready || player_paused) return 0;
+    if (__atomic_load_n(&s_sw_wanted, __ATOMIC_ACQUIRE))   /* JELLY5_HWWATCH_V5 */
+        video_to_software_now();
 
     /*
      * Audio-master pacing:

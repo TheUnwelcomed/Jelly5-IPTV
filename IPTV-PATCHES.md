@@ -24,6 +24,7 @@ message:
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
 | JELLY5_HWWATCH_V3 | a live channel the hardware decoder gave up on (V2's reopen) starts on the software decoder at its next play, for as long as Jelly5 runs; not after a picture taller than 1080p. On 2026-11-29 Cartoon Network HD switched between 768x432 and 1920x1080 as it aired. In five of its eight plays the hardware decoder refused keyframes as the feed came back from a pause, and each reopen cost 3 to 11 s more without a picture; two of the five were the channel's next plays, which met it again within 10 s of playing. The software decoder kept up with the channel's 1080p60 (about 3 ms a picture, 2 late in 85 s) |
 | JELLY5_HWWATCH_V4 | the hardware decoder is made afresh mid-stream, on its own memory, as a seek makes it (`slot_renew_decoder`): before an H.264 keyframe whose SPS brings another picture size (what is still inside it is handed on first), and after a refused keyframe from a decoder that had been making pictures, which then gets that keyframe once more. On 2026-11-30 Cartoon Network's feed came back from an 8 s pause, the decoder flagged one picture and refused about 100 in 2.4 s, keyframes too, and the channel was reopened on the software decoder (6.6 s without a picture) |
+| JELLY5_HWWATCH_V5 | when the hardware decoder still gives up on a live channel, the software decoder takes over in the stream as it is instead of the channel being reopened: the sound plays on, the queued packets stay, the picture holds until the first keyframe in them. The decode thread swaps the decoders between pictures; the hardware one is closed with the playback. A decoder that gave up outright (the decode loop stopped) is reopened as before |
 | JELLY5_PICSIZE_V1 | the shown size of an H.264 picture on the hardware decoder comes from the stream's SPS when the open did not have it, and follows it when the picture changes size (`evo_avc_sps.h`, tested by `app/tests/host/avcsps.sh` on x264's SPSs and three written bit by bit). Cooking Channel opened without one (its first 1.5 s held no SPS) and showed 1920x1088: 8 rows of padding at the bottom, the picture 0.7 % too narrow; a channel opened at 768x432 that went to 1080p would have been cut to 432 rows |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
 | JELLY5_LIVEREMUX_V1 | Settings, Direkte-TV, *Pakk om på serveren* (Remux on the server): a channel comes as the server's HLS with its video copied, not as the server's raw live stream, so a dropped connection picks up in the segment it broke off in instead of starting over at the live point (a splice); a playlist's reconnect is not taken for a splice |
@@ -31,7 +32,7 @@ message:
 | JELLY5_LIVEREMUX_V4 | a remux that does not play goes back to direct play. One that never opens, shows no picture in 30 s or breaks off for good ends without the error screen: the channel plays directly, and its remux is not tried again for five minutes. *Automatisk* goes over only once the remux is ready, not when the buffer runs low, and stays direct when the server cannot make it. A channel starts on the remux next time only after its remux has played. On 2026-11-29 (Cartoon Network) the switch came with 0.5 s buffered, the remux did not open in 20 s, twice, and the channel stayed on it for the session. The memory is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 | JELLY5_LIVEREMUX_V5 | *Automatisk* remembers only the channels it moved to the server's remux itself. On 2026-11-29 Cartoon Network had played through the remux under *Alltid*, and then started there under *Automatisk* too, as if it had kept reconnecting, and stalled there every half minute. The rule is `live_remux::starts_on_remux` and `remembers`, tested by `app/tests/host/remuxauto.sh` |
 
-V5 to V8, AVSTART_V1, SPLICE_V1, HWWATCH_V2 to V4, PICSIZE_V1, LIVECUSHION_V1 to V3 and LIVETIMEOUT_V2 act only where the late-picture skip does: live TV,
+V5 to V8, AVSTART_V1, SPLICE_V1, HWWATCH_V2 to V5, PICSIZE_V1, LIVECUSHION_V1 to V3 and LIVETIMEOUT_V2 act only where the late-picture skip does: live TV,
 as Settings, Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
 (JELLY5_LIVETIMEOUT_V1, reconnecting a live channel after 3 s of silence instead of 5, was taken out
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
@@ -100,6 +101,9 @@ What to read in the log:
   (V2); the channel plays on, on the CPU, until the next channel.
   Then `jelly5: <channel> starts on the software decoder from now on`, and at that channel's next play
   `on the software decoder from the start` (V3).
+- `hardware decoder refuses keyframes at 36.3 s - the software decoder takes over in place`, then `the
+  software decoder took over in place - 12 packet(s) dropped to the next keyframe` (V5): no reopen, no
+  `P8_01a_SIO_ENTER` after it. `could not be replaced in place` before a reopen line: it fell back.
 - `EVO vdec native: decoder made afresh - a keyframe was refused (1 this stream)`, then `the keyframe
   decoded on the fresh decoder` (V4): the hardware decoder kept going, and no watchdog line follows.
 - `EVO vdec native: the picture changes size: 768x432 -> 1920x1080 (coded 1920x1088)` with `decoder made
@@ -177,9 +181,10 @@ What to read in the log:
    first sound is ...`, and within the first 10 s one or two catch-up lines at most; `av=` in the 5-s lines
    reads within about 0.05 s of 0 from then on. Then *Hopp over sene bilder* to *Av* for one open: no
    `the first sound is` line, and `av=` where it settles, as before.
-9. **A channel that changes size or whose feed pauses** (HWWATCH_V4, PICSIZE_V1): Cartoon Network,
+9. **A channel that changes size or whose feed pauses** (HWWATCH_V4, V5, PICSIZE_V1): Cartoon Network,
    10 minutes. Pass: no `reopening at` line and no new `P8_01a_SIO_ENTER` while it plays; each
-   `decoder made afresh` is followed by pictures (`framesout=` rising in the heartbeat). `first frame` reads 1080 rows at every open.
+   `decoder made afresh` is followed by pictures (`framesout=` rising in the heartbeat), or by `takes
+   over in place`. `first frame` reads 1080 rows at every open.
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
 

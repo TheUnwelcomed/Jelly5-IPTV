@@ -45,6 +45,13 @@ double evo_pb_audio_clock_shift_s(void);   /* JELLY5_AVDIAG_V1: seconds the soun
 double evo_pb_av_s(void);   /* JELLY5_AVDIAG_V1: the picture minus the sound as the gate reads them, s (< 0: picture behind) */
 void evo_pb_set_late_skip(int mode);   /* JELLY5_AVDIAG_V2: Settings' A/B switch: 0 off, 1 live TV only, 2 every stream */
 int evo_pb_late_skip_off(void);        /* 1 when the skip does not act on the stream playing */
+/* JELLY5_HWWATCH_V5: the software decoder in place of the hardware one, in the stream as it is.
+ * Any thread; 1 when asked (the decode thread does it), 0 when the hardware decoder is not on.
+ * _result: 1 done, -1 the software decoder did not open, 0 not yet. _retired_vdec_close: the
+ * playback's stop, after g_vdec. */
+int  evo_pb_video_to_software(void);
+int  evo_pb_video_to_software_result(void);
+void evo_pb_retired_vdec_close(void);
 void   evo_pb_set_av_offset(double seconds);  /* Jelly5: audio delay, s (>0: sound arrives late) */
 double evo_pb_video_clock_s(void);    /* raw video presentation clock (s)    */
 long long evo_pb_video_keys_sent(void); /* keyframes handed to the decoder */

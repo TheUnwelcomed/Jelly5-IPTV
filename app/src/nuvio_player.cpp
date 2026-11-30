@@ -436,6 +436,7 @@ struct Session {
     long long wd_keys = 0;            /* keyframes handed over when the watch began */
     long long wd_keys_refused = 0;    /* ...and refused (JELLY5_HWWATCH_V2) */
     unsigned tallest = 0;             /* JELLY5_HWWATCH_V3: the tallest picture this play showed */
+    bool sw_asked = false;            /* JELLY5_HWWATCH_V5: the software decoder asked to take over in place */
     long long splices_seen = 0;       /* JELLY5_LIVEREMUX_V2: evo_demux_splices() last read */
     live_remux::Watch remux_watch;    /* ...and this playback's splices */
     double remux_warm_since = 0;      /* JELLY5_LIVEREMUX_V3: the server's remux being made ready */
@@ -1195,6 +1196,7 @@ static void reopen_at(Session &s, double at)
     s.job.at = at;
     s.open_started = now_s();
     s.wd_frames = -1;
+    s.sw_asked = false;
     s_osd.begin(&s.req, s.open_started, true);
     start_job(s.job);
 }
@@ -1679,7 +1681,7 @@ extern "C" void nuvio_player_run(const char *json)
              * given up outright: software decoder from the same point. */
             {
                 const int consumed = dbg_video_packets - vq;
-                const bool watch = !g_vdec_force_ffmpeg && video_stream_index >= 0 &&
+                const bool watch = !g_vdec_force_ffmpeg && !s.sw_asked && video_stream_index >= 0 &&
                                    evo_pb_active_backend() == EVO_VDEC_BACKEND_NATIVE &&
                                    !s.st.paused && !evo_demux_seek_busy();
                 if (!watch || dbg_video_frames != s.wd_frames) {
@@ -1706,15 +1708,37 @@ extern "C" void nuvio_player_run(const char *json)
                  * diagnostic build): a film keeps the hardware decoder as before. */
                 const bool keys_refused = !evo_pb_late_skip_off() &&
                                           evo_pb_video_keys_refused() >= s.wd_keys_refused + 2;
-                if (!g_vdec_force_ffmpeg && evo_pb_active_backend() == EVO_VDEC_BACKEND_NATIVE &&
+                if (!g_vdec_force_ffmpeg && !s.sw_asked && evo_pb_active_backend() == EVO_VDEC_BACKEND_NATIVE &&
                     (evo_pb_decode_fatal() ||
                      (watch && consumed - s.wd_consumed > 36 &&
                       ((keys_refused && now - s.wd_since > 2.0) ||
                        (now - s.wd_since > 6.0 &&
                         (evo_pb_video_keys_sent() > s.wd_keys || now - s.wd_since > 20.0)))))) {
-                    reopen_software(s, evo_pb_decode_fatal() ? "gave up"
-                                       : keys_refused        ? "refuses keyframes"
-                                                             : "returns no pictures");
+                    const char *why = evo_pb_decode_fatal() ? "gave up"
+                                      : keys_refused        ? "refuses keyframes"
+                                                            : "returns no pictures";
+                    /*
+                     * JELLY5_HWWATCH_V5: on a live channel the software decoder takes
+                     * over in the stream as it is (evo_playback.c), and the channel is
+                     * not opened again: no 3 to 11 s without a picture, nothing lost
+                     * of what the player held. A decoder that gave up outright has
+                     * stopped the decode loop, and is reopened as before.
+                     */
+                    if (!evo_pb_decode_fatal() && s.req.live && !evo_pb_late_skip_off() &&
+                        evo_pb_video_to_software()) {
+                        s.sw_asked = true;
+                        evo_bt("nuvio: hardware decoder %s at %.1f s - the software decoder takes over in place", why,
+                               s.started ? s_pb->getPositionSeconds() : 0.0);
+                        if (s.tallest <= 1088)
+                            s.res.software_decoder = true;   /* JELLY5_HWWATCH_V3 */
+                        continue;
+                    }
+                    reopen_software(s, why);
+                    continue;
+                }
+                if (s.sw_asked && evo_pb_video_to_software_result() < 0) {   /* it could not: as before */
+                    s.sw_asked = false;
+                    reopen_software(s, "could not be replaced in place");
                     continue;
                 }
             }

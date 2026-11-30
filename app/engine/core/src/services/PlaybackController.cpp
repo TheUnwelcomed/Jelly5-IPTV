@@ -477,6 +477,7 @@ void PlaybackController::stopPlayback() {
         evo_vdec_close(g_vdec);
         g_vdec = nullptr;
     }
+    evo_pb_retired_vdec_close();   /* JELLY5_HWWATCH_V5: a hardware decoder the software one replaced */
 
     if (play_fmt) {
         avformat_close_input(&play_fmt);
