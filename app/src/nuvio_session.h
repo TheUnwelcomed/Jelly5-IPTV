@@ -161,6 +161,10 @@ struct NuvioRequest {
      * the app can play it directly instead: a remux that never starts, or breaks off for
      * good, ends with result action "direct" and no error screen */
     bool live_remux_fallback = false;
+    /* Jelly5-IPTV, JELLY5_LIVERETRY_V1: a channel's first try: an open that fails at once
+     * (within 5 s) ends with result action "retry" and no error screen, and the app asks
+     * the server for the channel once more */
+    bool live_retry = false;
 
     /* A UI string in the viewer's language (Nuvio's translation), else fallback. */
     const char *str(const char *key, const char *fallback) const;

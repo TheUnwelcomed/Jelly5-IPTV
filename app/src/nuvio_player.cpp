@@ -1252,12 +1252,28 @@ static void stop_for_direct(Session &s, const char *why)
     s.res.action = "direct";
 }
 
+/* JELLY5_LIVECUSHION_V2: and on to 6 s, then 8 s, while the rebuffers go on; a playlist
+ * from 3 s to 4, 6 and 8 s. Each refill may wait twice its cushion (live_refill_max_ms).
+ * On 2026-11-29 (Cartoon Network, its feed at about 0.6x real time all evening) direct play,
+ * the server's remux and its 720p transcode each starved every 10-20 s with 3-4 s refills.
+ * On a feed that slow the wait is the same in total, and twice the cushion is half as many
+ * stops. A feed that only comes in bursts stops rebuffering before it gets there. The engine
+ * ends a refill early when a queue is full (queue-full), so a cushion it cannot hold does
+ * not park the player. */
 static int64_t live_cushion_us(const Session &s, int step = 0)
 {
-    if (evo_stream_io_url_is_playlist(s.req.url.c_str()))
-        return 3000000;
-    static const int64_t kGrow[] = {2000000, 3000000, 4000000};
-    return evo_pb_late_skip_off() ? kGrow[0] : kGrow[std::min(std::max(step, 0), 2)];
+    static const int64_t kRaw[] = {2000000, 3000000, 4000000, 6000000, 8000000};
+    static const int64_t kList[] = {3000000, 4000000, 6000000, 8000000};
+    const bool list = evo_stream_io_url_is_playlist(s.req.url.c_str());
+    const int last = list ? 3 : 4;
+    const int at = evo_pb_late_skip_off() ? 0 : std::min(std::max(step, 0), last);
+    return list ? kList[at] : kRaw[at];
+}
+
+/* How long a live refill may wait: twice its cushion, not under the 8 s it always had. */
+static int live_refill_max_ms(int64_t cushion_us)
+{
+    return std::max(8000, (int)(cushion_us / 500));
 }
 
 static bool connection_dropped(Session &s, double now, bool keep_pos = false)
@@ -1418,6 +1434,15 @@ extern "C" void nuvio_player_run(const char *json)
                     connection_dropped(s, now, true);   /* still gone: wait and try again */
                 } else if (!s.job.ok && s.req.live_remux_fallback) {
                     stop_for_direct(s, "did not open");
+                } else if (!s.job.ok && s.req.live_retry && now - s.open_started < 5.0) {
+                    /* JELLY5_LIVERETRY_V1: 2026-11-29, the first play after a restart: the
+                     * server answered the channel's stream with HTTP 500 in 0.7 s; asked for
+                     * again 3 s later, it played in 1.3 s. Once more, then the error. */
+                    evo_bt("nuvio: live: the channel did not open (%.1f s) - asking for it once more",
+                           now - s.open_started);
+                    s.done = true;
+                    s.res.state = "stopped";
+                    s.res.action = "retry";
                 } else if (!s.job.ok) {
                     s.failed = true;
                     s.error = s.req.str("open_failed", "This stream could not be opened. The link may have "
@@ -1557,9 +1582,10 @@ extern "C" void nuvio_player_run(const char *json)
                     s.rebuffers = 0;
                 /* Live: the stream comes no faster than it airs, so every second of
                  * cushion is a second more behind for as long as the channel plays. */
-                if (s.req.live)
-                    evo_demux_rebuffer(live_cushion_us(s, s.rebuffers), 8000);
-                else
+                if (s.req.live) {
+                    const int64_t cushion = live_cushion_us(s, s.rebuffers);
+                    evo_demux_rebuffer(cushion, live_refill_max_ms(cushion));
+                } else
                     evo_demux_rebuffer(kRefillUs[std::min(s.rebuffers, 2)], 20000);
                 /* JELLY5_AVDIAG_V1: the starvation itself, with both clocks as it begins */
                 evo_bt("nuvio: utc=%lld starving at pos=%.1f (video queue empty %.2f s) - rebuffer #%d; vclk=%.2f aclk=%.2f av=%+.2f buf=%.1fs",

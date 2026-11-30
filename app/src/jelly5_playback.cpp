@@ -304,6 +304,9 @@ struct Extras {
     /* JELLY5_LIVEREMUX_V4: a channel through the server's remux, played directly instead
      * if the remux does not play (the player's result action "direct") */
     bool remux_fallback = false;
+    /* JELLY5_LIVERETRY_V1: a channel's first try: an open that fails at once is asked for
+     * again (the player's result action "retry") */
+    bool live_retry = false;
 };
 
 /* Jelly5-IPTV, JELLY5_LIVEREMUX_V2: the channels that went over to the server's remux
@@ -509,6 +512,8 @@ std::string request_json(jf::Client &c, const jf::Item &it, const jf::Playback &
             cJSON_AddBoolToObject(o, "liveRemuxAuto", 1);
         if (ex.remux_fallback)
             cJSON_AddBoolToObject(o, "liveRemuxFallback", 1);
+        if (ex.live_retry)
+            cJSON_AddBoolToObject(o, "liveRetry", 1);
         cJSON_AddStringToObject(o, "description", p ? p->overview.c_str() : "");
         if (p && !p->primary_tag.empty())
             cJSON_AddStringToObject(o, "background", c.image_url(p->id, "Primary", p->primary_tag, 1920).c_str());
@@ -1557,6 +1562,7 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
     double still_idle = 0;
     bool remux_now = false;   /* the player gave up on this channel's direct stream (JELLY5_LIVEREMUX_V2) */
     bool direct_now = false;  /* ...or on its remux, which did not play: directly, this once (V4) */
+    bool retry_now = false;   /* the channel did not open at once: asked for again, this once (LIVERETRY_V1) */
     jf::Playback prepared;    /* ...and the server's remux it made ready meanwhile (V3) */
     bool have_prepared = false;
     nuvio_player_set_remux_hooks(remux_prepare_start, remux_prepare_state);
@@ -1576,6 +1582,8 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             if (chain > 0)
                 ui::show_tuning(item.id, item.name);
             jelly5_wait_reports(3000);   /* the last channel's stream closed before this one opens */
+            if (retry_now)
+                usleep(1500 * 1000);   /* LIVERETRY_V1: the server a moment to let the failed try go */
         }
         /* Innstillinger, Direkte-TV: Pakk om på serveren (JELLY5_LIVEREMUX_V1, V2): the channel
          * as the server's HLS, its video copied, instead of the server's raw live stream:
@@ -1586,8 +1594,10 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         bool remux = channel && !direct_now &&
                      (remux_now || ((remux_mode == 2 || (remux_mode == 1 && remuxed_before(item.id))) &&
                                     !remux_failed_lately(item.id)));
+        const bool second_try = retry_now || direct_now;   /* (LIVERETRY_V1: one retry, no more) */
         remux_now = false;
         direct_now = false;
+        retry_now = false;
         const bool ready = have_prepared && remux;   /* (V3: asked while the channel played) */
         if (ready) {
             pb = std::move(prepared);
@@ -1672,6 +1682,7 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         ex.remux_auto = channel && remux_mode == 1 && !remux && pb.play_method == "DirectPlay" &&
                         !remux_failed_lately(item.id);
         ex.remux_fallback = channel && remux && pb.play_method != "DirectPlay";
+        ex.live_retry = channel && !ex.remux_fallback && !second_try;
         if (pb.live && item.type != "TvChannel")
             pb.live = false;   /* a recording still being made: plays as a title (it may resume, seek and end);
                                 * its stream still closes by LiveStreamId */
@@ -1787,7 +1798,7 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             int s0 = 0, e0 = 0;
             std::string to;
             if (stopped.live && (next_from_result(result, &s0, &e0, &to) || action_from_result(result) == "remux" ||
-                                 action_from_result(result) == "direct"))
+                                 action_from_result(result) == "direct" || action_from_result(result) == "retry"))
                 report();
             else if (!jelly5::spawn(report))
                 report();   /* no thread: tell the server here, the menus wait a moment */
@@ -1802,6 +1813,13 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             pos > 0.5) {
             std::lock_guard<std::mutex> g(s_remuxed_lock);
             s_remuxed.insert(item.id);
+        }
+        /* JELLY5_LIVERETRY_V1: the channel did not open at once: asked for again, once */
+        if (channel && action_from_result(result) == "retry") {
+            evo_bt("jelly5: %s again - it did not open", item.name.c_str());
+            retry_now = true;
+            item.position_ticks = 0;
+            continue;
         }
         /* V4: the server's remux did not play: the same channel directly, and not through
          * the remux again for a while (live_remux::kFailedS) */

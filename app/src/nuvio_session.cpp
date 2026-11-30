@@ -197,6 +197,7 @@ bool nuvio_request_parse(const char *json, NuvioRequest &r)
     r.live = bool_of(root, "live", false);
     r.live_remux_auto = r.live && bool_of(root, "liveRemuxAuto", false);   /* Jelly5-IPTV */
     r.live_remux_fallback = r.live && bool_of(root, "liveRemuxFallback", false);
+    r.live_retry = r.live && bool_of(root, "liveRetry", false);
 
     const cJSON *stream = cJSON_GetObjectItemCaseSensitive(root, "stream");
     r.stream_title = str_of(stream, "title");
