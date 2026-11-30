@@ -49,6 +49,7 @@ extern pp_playback       g_pp_pb;
 extern int               player_paused;
 /* Start-of-stream pre-buffer hold - see the note in Bridge.cpp. */
 extern volatile int      pb_prebuffer_hold;
+int evo_pb_late_skip_off(void);   /* evo_playback.c: JELLY5_AVLATE_V7 */
 extern volatile int      pb_scrub_hold;
 extern double            video_clock_seconds;
 extern double            first_video_pts_seconds;
@@ -377,6 +378,16 @@ void *audio_output_thread(void *arg) {
                 } else {
                     sceAudioOutOutput(audio_handle, jelly5_bs_silence());
                 }
+                continue;
+            }
+            /* JELLY5_AVLATE_V7: a rebuffer holds the sound with the picture, as the
+             * bitstream above does. The decoded blocks played on while the picture
+             * stood, until the wait above caught the sound 0.5 s ahead (2026-11-29,
+             * Nicktoons: the picture 0.09 s behind as a rebuffer began, 0.46 s after
+             * it, and 7 frames skipped to catch up). Where the late-picture skip acts
+             * (live TV; its Settings switch): silence, the clock where it stood. */
+            if (pb_prebuffer_hold && !evo_pb_late_skip_off()) {
+                sceAudioOutOutput(audio_handle, silence);
                 continue;
             }
             double media = 0.0;

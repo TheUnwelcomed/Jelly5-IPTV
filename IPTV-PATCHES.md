@@ -12,12 +12,14 @@ message:
 | JELLY5_AVLATE_V5 | a catch-up, once begun, goes on until the picture is under 0.06 s behind the sound (it stopped under 0.15 s and left the picture 0.12 to 0.20 s behind for minutes); `lateskip=` in the log counts from 0 for each stream |
 | JELLY5_AVLATE_V6 | a picture more than 1 s behind the sound (after a splice) is not raced there in runs of two: the queued pictures up to the keyframe at the sound are dropped, and the picture holds until the sound reaches it (it was 4 s of the picture racing to make up 7.6 s) |
 | JELLY5_SPLICE_V1 | after FFmpeg's http layer reconnects, a live stream starts over in the middle of a group of pictures; from there the decoder gets nothing until a whole keyframe (at most 3 s), so it neither makes damaged pictures of them nor, as the hardware decoder did three times, refuses everything after |
+| JELLY5_AVLATE_V7 | a rebuffer holds the sound with the picture, as the HDMI bitstream path already did: the decoded sound played on for up to 0.5 s while the picture stood, so the picture came back 0.37-0.50 s behind and was raced there (2026-11-29: 0.09 s behind as one began, 0.46 s after it) |
+| JELLY5_LIVECUSHION_V1 | a live channel played directly refills 2 s at its first rebuffer, 3 s at the next within 120 s, then 4 s (it was 2 s each time: on a feed that comes in bursts, eight rebuffers in 190 s); a playlist keeps 3 s, the open keeps 2 s |
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
 | JELLY5_LIVEREMUX_V1 | Settings, Direkte-TV, *Pakk om på serveren* (Remux on the server): a channel comes as the server's HLS with its video copied, not as the server's raw live stream, so a dropped connection picks up in the segment it broke off in instead of starting over at the live point (a splice); a playlist's reconnect is not taken for a splice |
 | JELLY5_LIVEREMUX_V2 | the same switch's *Automatisk* (Automatic): a channel plays directly, and goes over to the server's remux once reconnects have spliced it three times within two minutes (each at least 10 s after the last one counted); it then starts there for as long as Jelly5 runs. *Alltid* (Always) goes there at once, *Av* (Off) never; off at first. The rule is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 
-V5, V6, SPLICE_V1 and HWWATCH_V2 act only where the late-picture skip does: live TV, as Settings,
+V5, V6, V7, SPLICE_V1, HWWATCH_V2 and LIVECUSHION_V1 act only where the late-picture skip does: live TV, as Settings,
 Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
 (JELLY5_LIVETIMEOUT_V1, reconnecting a live channel after 3 s of silence instead of 5, was taken out
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
@@ -92,6 +94,9 @@ What to read in the log:
 - `late-picture skip, splice and decoder guards live TV only - on for this stream` (or `OFF
   (Settings)`): at every open and seek, which way the switch is.
 - `picture 7.63 s behind the sound - 412 packet(s) cut, on to the keyframe 7.41 s ahead`: the cut (V6).
+- `P8_03_REBUFFER target_ms=3000` (then 4000) beside `starving at ... rebuffer #2`: the cushion
+  growing (LIVECUSHION_V1). After a rebuffer, a catch-up should read under about 0.25 s behind, or
+  there should be none (V7); it read 0.37-0.50 s before.
 - `stream spliced by a reconnect - 37 packet(s) dropped up to the next keyframe`: the keyframe wait
   after a reconnect; `with no keyframe in sight, fed on` when it gave up after 3 s.
 - `live: open <channel> LiveStreamId=... utc=...` and `live: stop LiveStreamId=... utc=...`: the

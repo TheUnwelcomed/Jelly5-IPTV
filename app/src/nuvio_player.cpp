@@ -1214,10 +1214,19 @@ static void reopen_software(Session &s, const char *why)
  * rides over the gaps. No more than that: the video queue holds about 4 s of a 25 fps
  * channel, and a cushion it cannot reach parks the player until the server, asked
  * for nothing, drops the stream (2026-10-08: 6 s after a stall did just that). A raw
- * live TS trickles in: 2 s is enough. */
-static int64_t live_cushion_us(const Session &s)
+ * live TS trickles in: 2 s is enough.
+ * JELLY5_LIVECUSHION_V1: not when it comes in bursts. On 2026-11-29 (Nicktoons, direct
+ * play) gaps of 4-5 s emptied the 2 s eight times in 190 s, a frozen picture and a
+ * catch-up each, until the lag the rebuffers added let it ride over them; the refill
+ * took 0.3-0.8 s each time. So a rebuffer within 120 s of the last (step: the ones
+ * before it) holds 3 s, then 4 s; the queue holds far more now (6.8 s in that log).
+ * Where the late-picture skip acts (live TV; its Settings switch). The open keeps 2 s. */
+static int64_t live_cushion_us(const Session &s, int step = 0)
 {
-    return evo_stream_io_url_is_playlist(s.req.url.c_str()) ? 3000000 : 2000000;
+    if (evo_stream_io_url_is_playlist(s.req.url.c_str()))
+        return 3000000;
+    static const int64_t kGrow[] = {2000000, 3000000, 4000000};
+    return evo_pb_late_skip_off() ? kGrow[0] : kGrow[std::min(std::max(step, 0), 2)];
 }
 
 static bool connection_dropped(Session &s, double now, bool keep_pos = false)
@@ -1512,7 +1521,7 @@ extern "C" void nuvio_player_run(const char *json)
                 /* Live: the stream comes no faster than it airs, so every second of
                  * cushion is a second more behind for as long as the channel plays. */
                 if (s.req.live)
-                    evo_demux_rebuffer(live_cushion_us(s), 8000);
+                    evo_demux_rebuffer(live_cushion_us(s, s.rebuffers), 8000);
                 else
                     evo_demux_rebuffer(kRefillUs[std::min(s.rebuffers, 2)], 20000);
                 /* JELLY5_AVDIAG_V1: the starvation itself, with both clocks as it begins */

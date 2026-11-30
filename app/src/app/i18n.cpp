@@ -390,8 +390,8 @@ const std::unordered_map<std::string, const char *> &english_table()
          "Remux on the server: Automatic plays the channel directly and moves to the server's HLS (not encoded again) when it keeps reconnecting. Always goes straight there."},
         {"Diagnoseloggen er /data/evoplayer/jelly5-diag.log på konsollen; hent den med FTP.",
          "The diagnostic log is /data/evoplayer/jelly5-diag.log on the console; fetch it over FTP."},
-        {"Hopp over sene bilder styrer også kuttet etter en gjentilkobling og vakten over maskinvaredekoderen på direkte-TV.",
-         "Skip late pictures also switches the cut after a reconnect and the hardware decoder watch on live TV."},
+        {"Hopp over sene bilder styrer også de andre direkte-TV-rettelsene: kuttet etter en gjentilkobling, vakten over maskinvaredekoderen og lyden og bufferen ved bufring.",
+         "Skip late pictures also switches the other live TV fixes: the cut after a reconnect, the hardware decoder watch, and the sound and buffer while rebuffering."},
     };
     return t;
 }
