@@ -294,7 +294,21 @@ struct Extras {
     /* The series' remembered tracks in this title (remembered_tracks): server indices. */
     int keep_audio = -1;
     int keep_subtitle = -2;   /* -1 off */
+    /* Jelly5-IPTV, JELLY5_LIVEREMUX_V2: a channel played directly, to go over to the
+     * server's remux if it keeps reconnecting (Pakk om på serveren: Automatisk) */
+    bool remux_auto = false;
 };
+
+/* Jelly5-IPTV, JELLY5_LIVEREMUX_V2: the channels that went over to the server's remux
+ * while Jelly5 runs; with Automatisk they start there the next time. */
+std::mutex s_remuxed_lock;
+std::set<std::string> s_remuxed;
+
+bool remuxed_before(const std::string &channel_id)
+{
+    std::lock_guard<std::mutex> g(s_remuxed_lock);
+    return s_remuxed.count(channel_id) != 0;
+}
 
 /* next_id / prev_id: what Next and Previous play when it is not the list's
  * neighbour (Tilfeldig's run); the player's episode list stays in the series'
@@ -317,6 +331,8 @@ std::string request_json(jf::Client &c, const jf::Item &it, const jf::Playback &
         if (!p)
             p = it.now_on();
         cJSON_AddBoolToObject(o, "live", 1);
+        if (ex.remux_auto)
+            cJSON_AddBoolToObject(o, "liveRemuxAuto", 1);
         cJSON_AddStringToObject(o, "description", p ? p->overview.c_str() : "");
         if (p && !p->primary_tag.empty())
             cJSON_AddStringToObject(o, "background", c.image_url(p->id, "Primary", p->primary_tag, 1920).c_str());
@@ -1363,6 +1379,7 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
     int still_count = 0;
     size_t run_pos = 0;   /* Tilfeldig: where in `order` the run is */
     double still_idle = 0;
+    bool remux_now = false;   /* the player gave up on this channel's direct stream (JELLY5_LIVEREMUX_V2) */
     for (int chain = 0;; chain++) {
         if (nuvio_player_stop_requested())
             return true;   /* the music stopped between tracks (a film's chain has no such stop) */
@@ -1375,9 +1392,13 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
                 ui::show_tuning(item.id, item.name);
             jelly5_wait_reports(3000);   /* the last channel's stream closed before this one opens */
         }
-        /* Innstillinger: Pakk om direkte-TV på serveren (JELLY5_LIVEREMUX_V1): the channel as
-         * the server's HLS, its codecs copied, instead of the server's raw live stream */
-        const bool remux = item.type == "TvChannel" && settings::get().local.live_remux;
+        /* Innstillinger, Direkte-TV: Pakk om på serveren (JELLY5_LIVEREMUX_V1, V2): the channel
+         * as the server's HLS, its video copied, instead of the server's raw live stream:
+         * Alltid; Automatisk once it kept reconnecting (now, or earlier while Jelly5 runs) */
+        const int remux_mode = settings::get().local.live_remux_mode;
+        const bool remux = item.type == "TvChannel" &&
+                           (remux_mode == 2 || remux_now || (remux_mode == 1 && remuxed_before(item.id)));
+        remux_now = false;
         if (!client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
                                   std::string(), item.type == "TvChannel", item.media_source_id, remux)) {
             *error = client.last_error();
@@ -1438,6 +1459,7 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             return true;
         }
         Extras ex;
+        ex.remux_auto = item.type == "TvChannel" && remux_mode == 1 && !remux && pb.play_method == "DirectPlay";
         if (pb.live && item.type != "TvChannel")
             pb.live = false;   /* a recording still being made: plays as a title (it may resume, seek and end);
                                 * its stream still closes by LiveStreamId */
@@ -1549,13 +1571,26 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
              * picked in the guide after leaving waits for it too: see the top.) */
             int s0 = 0, e0 = 0;
             std::string to;
-            if (stopped.live && next_from_result(result, &s0, &e0, &to))
+            if (stopped.live && (next_from_result(result, &s0, &e0, &to) || action_from_result(result) == "remux"))
                 report();
             else if (!jelly5::spawn(report))
                 report();   /* no thread: tell the server here, the menus wait a moment */
         }
         evo_bt("jelly5: playback done at %.1f s: %s", pos, result.c_str());
         remember_tracks(client, item, result);
+
+        /* JELLY5_LIVEREMUX_V2: the player gave up on the channel's direct stream (it kept
+         * being spliced by reconnects): the same channel, through the server's remux */
+        if (item.type == "TvChannel" && action_from_result(result) == "remux") {
+            {
+                std::lock_guard<std::mutex> g(s_remuxed_lock);
+                s_remuxed.insert(item.id);
+            }
+            evo_bt("jelly5: %s again, through the server's remux", item.name.c_str());
+            remux_now = true;
+            item.position_ticks = 0;
+            continue;
+        }
 
         int season = 0, number = 0;
         std::string pick;

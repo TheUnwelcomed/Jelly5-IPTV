@@ -14,15 +14,17 @@ message:
 | JELLY5_SPLICE_V1 | after FFmpeg's http layer reconnects, a live stream starts over in the middle of a group of pictures; from there the decoder gets nothing until a whole keyframe (at most 3 s), so it neither makes damaged pictures of them nor, as the hardware decoder did three times, refuses everything after |
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
-| JELLY5_LIVEREMUX_V1 | Settings, *Pakk om direkte-TV på serveren* (Remux live TV on the server), off at first: a channel comes as the server's HLS with its video copied, not as the server's raw live stream, so a dropped connection picks up in the segment it broke off in instead of starting over at the live point (a splice); a playlist's reconnect is not taken for a splice |
+| JELLY5_LIVEREMUX_V1 | Settings, Direkte-TV, *Pakk om på serveren* (Remux on the server): a channel comes as the server's HLS with its video copied, not as the server's raw live stream, so a dropped connection picks up in the segment it broke off in instead of starting over at the live point (a splice); a playlist's reconnect is not taken for a splice |
+| JELLY5_LIVEREMUX_V2 | the same switch's *Automatisk* (Automatic): a channel plays directly, and goes over to the server's remux once reconnects have spliced it three times within two minutes (each at least 10 s after the last one counted); it then starts there for as long as Jelly5 runs. *Alltid* (Always) goes there at once, *Av* (Off) never; off at first. The rule is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 
-V5, V6, SPLICE_V1 and HWWATCH_V2 act only where the late-picture skip does: live TV, and in a diagnostic
-build as Settings' *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
+V5, V6, SPLICE_V1 and HWWATCH_V2 act only where the late-picture skip does: live TV, as Settings,
+Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
 (JELLY5_LIVETIMEOUT_V1, reconnecting a live channel after 3 s of silence instead of 5, was taken out
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
 a splice.)
 
-LIVEREMUX_V1 is a switch of its own, in every build; with it *Av* (Off) a channel plays as in Jelly5 0.9.0.
+LIVEREMUX_V1 and V2 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0. Both
+switches are in Settings' Direkte-TV section (Live TV), in every build; Diagnostikk keeps the log's.
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
 diagnostic log is opt-in at build time and not meant for a release build.
@@ -57,16 +59,21 @@ put under your home folder.
 Close Jelly5 with the PS button before deploying. The log is `/data/evoplayer/jelly5-diag.log` (over
 FTP).
 
-**Settings, Diagnostikk** (Diagnostics; a diagnostic build only):
+**Settings, Direkte-TV** (Live TV):
 
-- *Diagnoselogg* (Diagnostic log): on or off, at once. On at first; the row shows the file's size.
-  Off for everyday use: then no file is written.
 - *Hopp over sene bilder* (Skip late pictures): *Bare direkte-TV* (Live TV only: as without the
   switch), *All avspilling* (All playback: films and episodes too, only to test it there) or *Av* (Off),
   from the next playback; the A/B switch for test 0. It switches the cut, the keyframe wait after a
   reconnect and the watchdog's refused keyframes (V6, SPLICE_V1, HWWATCH_V2) with the skip.
-- *Sett et merke i loggen* (Put a mark in the log): a line `===== MARK 1: late-picture skip on,
-  utc=... =====`, to find each test run, and its time to find it in the server's logs.
+- *Pakk om på serveren* (Remux on the server): below, after these tests.
+
+**Settings, Diagnostikk** (Diagnostics; a diagnostic build only):
+
+- *Diagnoselogg* (Diagnostic log): on or off, at once. On at first; the row shows the file's size.
+  Off for everyday use: then no file is written.
+- *Sett et merke i loggen* (Put a mark in the log): a line `===== MARK 1: late-picture skip live TV
+  only, live remux automatic, utc=... =====`, to find each test run, and its time to find it in the
+  server's logs.
 - *Tøm loggen* (Clear the log): the file emptied, to start a test with nothing else in it.
 
 What to read in the log:
@@ -92,13 +99,15 @@ What to read in the log:
   writes `LiveStreamId=...` too); grep both logs for it. utc= is the console's clock in epoch seconds
   (`date -d @<utc>` on the server).
 
-0. **Proof that it is needed**: the same reconnect with the skip off and on. Settings, Diagnostikk:
-   *Tøm loggen*, *Hopp over sene bilder* to *Av*, *Sett et merke i loggen*. Start a channel, cut the
+0. **Proof that it is needed**: the same reconnect with the skip off and on. Settings: Diagnostikk,
+   *Tøm loggen*; Direkte-TV, *Hopp over sene bilder* to *Av* and *Pakk om på serveren* to *Av*;
+   Diagnostikk, *Sett et merke i loggen*. Start a channel, cut the
    console's network for about 10 s, let it come back, and watch it for two minutes. A channel whose
    feed stalls by itself every minute or two does the same with no cable pulled: watch it for about
    10 minutes instead. Expected with the skip off: `av=` settles around −0.3 to −0.5 after each freeze
    and stays there (the 18 minutes of 2026-10-18), the lips visibly late. Then stop, Settings:
-   *Hopp over sene bilder* to *Bare direkte-TV*, *Sett et merke i loggen*, and the same again: test 1.
+   Direkte-TV, *Hopp over sene bilder* to *Bare direkte-TV*; Diagnostikk, *Sett et merke i loggen*;
+   and the same again: test 1.
    If `av=` comes back to about 0 with the skip off too, this build does not need the skip on this
    path, and the log of that run is what to keep.
 1. **A reconnect on Live TV**, what the skip is for. Play a channel, cut the console's network for about
@@ -121,10 +130,21 @@ What to read in the log:
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
 
-## Remuxing live TV on the server (LIVEREMUX_V1)
+## Remuxing live TV on the server (LIVEREMUX_V1, V2)
 
-With *Pakk om direkte-TV på serveren* on (Settings, Avspilling; from the next channel), a channel's
-PlaybackInfo allows neither direct play nor a direct stream; stream copy stays allowed. Jellyfin 10.11.4
+Settings, Direkte-TV, *Pakk om på serveren* (from the next channel):
+
+- *Av* (Off, at first): every channel plays directly, as in Jelly5 0.9.0.
+- *Automatisk* (Automatic): a channel plays directly until reconnects have spliced it three times
+  within two minutes, each at least 10 s after the last one counted. Then the player stops it and
+  the app opens the same channel again through the server's remux, behind the tuning screen; for as
+  long as Jelly5 runs, that channel starts there. A run of reconnects during one stall counts once,
+  a lone cut of the host's :443 (or two in the two minutes) keeps direct play, and a reconnect that
+  brings nothing back (the server away) is no splice, so an outage goes on retrying the direct stream.
+- *Alltid* (Always): every channel through the server's remux.
+
+Through the remux, a channel's PlaybackInfo allows neither direct play nor a direct stream; stream
+copy stays allowed. Jellyfin 10.11.4
 then answers with the device profile's HLS (MPEG-TS segments, 1 s asked for), and its ffmpeg copies the
 video when it is H.264 or HEVC; AAC, AC-3 and E-AC-3 sound is copied too, other sound is encoded (cheap).
 Only direct play off is not enough: Jellyfin makes that a progressive remux over plain HTTP, which the
@@ -145,6 +165,10 @@ falls back far enough that the server's 40 segments carry it.
 
 What to read in the log:
 
+- `nuvio: live remux automatic - the server's remux after 3 splices within 120 s`: a channel played
+  directly with *Automatisk*.
+- `nuvio: live: spliced by reconnects 3 times in 41 s - on through the server's remux`, then
+  `jelly5: <channel> again, through the server's remux`: it went over.
 - `jelly5: play <channel> (<id>) DirectStream DirectPlayError - live remux asked`: the server copies
   the video (the player's stats say *Direktestrøm*). `Transcode` there: it encodes.
 - On the server, the job's FFmpeg log starts with `Wrapper WEBFRONT: stock + omit_endlist + list=40`
@@ -153,7 +177,7 @@ What to read in the log:
 
 The console test:
 
-1. *Maks kvalitet* on automatic, the switch *På*, *Tøm loggen*, *Sett et merke i loggen*. Play a
+1. *Maks kvalitet* on automatic, the switch *Alltid*, *Tøm loggen*, *Sett et merke i loggen*. Play a
    channel that stalls by itself (Nicktoons, Cartoon Network) for 10 minutes. Pass: the lines above,
    after the first minute no rebuffers and no jumps in the content, `av=` near 0.
 2. Cut the console's network for about 10 s. Pass: it goes on where it was after the rebuffer, with
@@ -161,3 +185,8 @@ The console test:
 3. Change channel five times. Pass: each one opens; on the server no job is left running for a
    channel that was left.
 4. The same channel with the switch *Av*, for comparison: the log of each run is what to keep.
+5. *Automatisk*: restart Jelly5, play the channel that stalls. Pass: it plays directly, goes over
+   within a minute or two of the jumps starting (the lines above), and plays on through the remux.
+   Then a channel that plays cleanly (Disney XD) for 10 minutes: it stays direct (`DirectPlay` in the
+   play line, no "on through the server's remux"). Back to the first channel: it starts through the
+   remux at once.

@@ -30,6 +30,7 @@
 #include "ui/player_ui.h"
 #include "nuvio_session.h"
 #include "nuvio_subs.h"
+#include "live_remux.h"
 #include "ui_canvas.h"
 #include "ui_image.h"
 #include "ui_text.h"
@@ -89,6 +90,7 @@ void evo_demux_rebuffer(int64_t target_us, int max_ms);
 float evo_demux_prebuffer_progress(void);
 double evo_demux_buffered_s(void);
 void evo_demux_set_net_readahead_s(int seconds);
+long long evo_demux_splices(void);   /* JELLY5_LIVEREMUX_V2 */
 extern volatile int evo_demux_state;
 extern volatile unsigned long packet_queue_ring_fallbacks;
 extern int dbg_video_packets;
@@ -432,6 +434,8 @@ struct Session {
     int wd_consumed = 0;
     long long wd_keys = 0;            /* keyframes handed over when the watch began */
     long long wd_keys_refused = 0;    /* ...and refused (JELLY5_HWWATCH_V2) */
+    long long splices_seen = 0;       /* JELLY5_LIVEREMUX_V2: evo_demux_splices() last read */
+    live_remux::Watch remux_watch;    /* ...and this playback's splices */
         double vq_empty_since = 0;        /* underrun watch */
     int rebuffers = 0;
     double last_rebuffer_at = -1e9;
@@ -1259,6 +1263,10 @@ extern "C" void nuvio_player_run(const char *json)
         evo_bt("nuvio: unusable play request");
         return;
     }
+    s.splices_seen = evo_demux_splices();   /* (the ones before it are another playback's) */
+    if (s.req.live_remux_auto)
+        evo_bt("nuvio: live remux automatic - the server's remux after %d splices within %.0f s",
+               live_remux::kSplices, live_remux::kWindowS);
     g_vdec_force_ffmpeg = 0;      /* each playback starts on the hardware decoder */
     {
         /* Decoder test overrides (LAN debug builds of the payload serve them). */
@@ -1515,6 +1523,24 @@ extern "C" void nuvio_player_run(const char *json)
                 s.rebuffers++;
                 s.last_rebuffer_at = now;
                 s.vq_empty_since = 0;
+            }
+            /* JELLY5_LIVEREMUX_V2 (Innstillinger, Direkte-TV, Pakk om på serveren:
+             * Automatisk): a channel played directly that keeps being spliced by
+             * reconnects stops here, and the app asks for it again through the
+             * server's remux (live_remux.h has the rule). */
+            if (s.req.live_remux_auto) {
+                const long long n = evo_demux_splices();
+                if (n != s.splices_seen) {
+                    s.splices_seen = n;
+                    if (live_remux::splice(s.remux_watch, now)) {
+                        evo_bt("nuvio: live: spliced by reconnects %d times in %.0f s - on through the server's remux",
+                               live_remux::kSplices, now - live_remux::first_of_last(s.remux_watch));
+                        s.done = true;
+                        s.res.state = "stopped";
+                        s.res.action = "remux";
+                        continue;
+                    }
+                }
             }
             /* Hardware decoder fed but silent - packets go in, no picture comes
              * out (6 s and three dozen packets, outside seeks and pauses) - or

@@ -61,6 +61,9 @@ void evo_demux_set_net_readahead_s(int seconds);
 /* JELLY5_SPLICE_V1: the app's FFmpeg log hook, on "Will reconnect at": the next
  * video packet read starts a splice (EVO_PKT_FLAG_SPLICE). */
 void evo_demux_note_reconnect(void);
+/* JELLY5_LIVEREMUX_V2: the splices marked so far (HLS and DASH have none), counting
+ * up for as long as the app runs. */
+long long evo_demux_splices(void);
 
 #ifdef __cplusplus
 }

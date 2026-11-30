@@ -107,8 +107,10 @@ void load_local()
         s_all.local.ask_version = cJSON_IsTrue(v);
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "checkUpdates"))
         s_all.local.check_updates = cJSON_IsTrue(v);
-    if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "liveRemux"))   /* Jelly5-IPTV */
-        s_all.local.live_remux = cJSON_IsTrue(v);
+    if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "liveRemux")) {   /* Jelly5-IPTV (6c9c47b: true, always) */
+        const int m = cJSON_IsBool(v) ? (cJSON_IsTrue(v) ? 2 : 0) : jf::to_int<int>(cJSON_GetNumberValue(v));
+        s_all.local.live_remux_mode = m >= 0 && m <= 2 ? m : 0;
+    }
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "diagLog"))   /* Jelly5-IPTV */
         s_all.local.diag_log = cJSON_IsTrue(v);
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "lateSkipMode")) {
@@ -205,7 +207,7 @@ void set_local(const Local &l)
     cJSON_AddBoolToObject(j, "themeMusic", l.theme_music);
     cJSON_AddBoolToObject(j, "askVersion", l.ask_version);
     cJSON_AddBoolToObject(j, "checkUpdates", l.check_updates);
-    cJSON_AddBoolToObject(j, "liveRemux", l.live_remux);   /* Jelly5-IPTV */
+    cJSON_AddNumberToObject(j, "liveRemux", l.live_remux_mode);   /* Jelly5-IPTV */
     cJSON_AddBoolToObject(j, "diagLog", l.diag_log);   /* Jelly5-IPTV */
     cJSON_AddNumberToObject(j, "lateSkipMode", l.late_skip_mode);
     cJSON *st = cJSON_CreateObject();

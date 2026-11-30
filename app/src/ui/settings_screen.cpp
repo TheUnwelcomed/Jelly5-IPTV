@@ -56,15 +56,18 @@ static_assert(SettingsScreen::SkipOutro - SettingsScreen::SkipIntro == segments:
                   SettingsScreen::SkipCommercial - SettingsScreen::SkipIntro == segments::Commercial,
               "the segment rows follow segments::Type");
 
-/* (4, about, has none; 5 is what to do at intros, credits ...; 6, Jelly5-IPTV's diagnostics) */
-const char *kHeaders[] = {"Konto", "Avspilling", "Seerr", "Generelt", "", "Hopp over", "Diagnostikk"};
+/* (4, about, has none; 5 is what to do at intros, credits ...; 6 and 7, Jelly5-IPTV's
+ * diagnostics and live TV) */
+const char *kHeaders[] = {"Konto", "Avspilling", "Seerr", "Generelt", "", "Hopp over", "Diagnostikk", "Direkte-TV"};
 
-/* Its card: 0 account, 1 playback, 5 skipping, 2 Seerr, 3 general, 4 about (no header). */
+/* Its card: 0 account, 1 playback, 5 skipping, 7 live TV, 2 Seerr, 3 general, 6 diagnostics,
+ * 4 about (no header). */
 int section_of(int row)
 {
     return row <= SettingsScreen::SignOut          ? 0
            : row <= SettingsScreen::ThemeMusic     ? 1
            : row <= SettingsScreen::SkipCommercial ? 5
+           : row <= SettingsScreen::LateSkip       ? 7
            : row <= SettingsScreen::SeerrTest  ? 2
            : row >= SettingsScreen::DiagLog && row <= SettingsScreen::DiagClear ? 6
            : row == SettingsScreen::About      ? 4
@@ -77,7 +80,7 @@ bool adjustable(int r)
     return (r >= SettingsScreen::Quality && r <= SettingsScreen::SkipCommercial) || r == SettingsScreen::SeerrOn ||
            r == SettingsScreen::SeerrAuth || r == SettingsScreen::SeerrImages ||
            (r >= SettingsScreen::AppLanguage && r <= SettingsScreen::Updates) ||
-           r == SettingsScreen::DiagLog || r == SettingsScreen::LateSkip;
+           r == SettingsScreen::LiveRemux || r == SettingsScreen::LateSkip || r == SettingsScreen::DiagLog;
 }
 
 /* The sign-in Seerr gets: where the server has no Quick Connect (Emby; Seerr has
@@ -106,7 +109,6 @@ const char *label_of(int row)
                                          T("Filmer med flere versjoner"),
                                          T("Oppskalering"),
                                          T("Buffer"),
-                                         T("Pakk om direkte-TV på serveren"),
                                          T("Foretrukket lydspråk"),
                                          T("Undertekster"),
                                          T("Undertekstspråk"),
@@ -123,6 +125,8 @@ const char *label_of(int row)
                                          T("Oppsummering"),
                                          T("Forhåndsvisning"),
                                          T("Reklame"),
+                                         T("Pakk om på serveren"),
+                                         T("Hopp over sene bilder"),
                                          "Seerr",
                                          T("Adresse"),
                                          T("P\xC3\xA5logging"),
@@ -139,7 +143,6 @@ const char *label_of(int row)
                                          T("Se sammen"),
                                          "Server",
                                          T("Diagnoselogg"),
-                                         T("Hopp over sene bilder"),
                                          T("Sett et merke i loggen"),
                                          T("Tøm loggen"),
                                          T("Om Jelly5")};
@@ -240,7 +243,8 @@ std::string SettingsScreen::value(Row r) const
     case Buffer:
         return s.local.buffer_s < 60 ? std::to_string(s.local.buffer_s) + " s"
                                      : std::to_string(s.local.buffer_s / 60) + " min";
-    case LiveRemux: return s.local.live_remux ? T("På") : T("Av");   /* Jelly5-IPTV */
+    case LiveRemux:   /* Jelly5-IPTV: off, when a channel keeps reconnecting, always */
+        return s.local.live_remux_mode == 1 ? T("Automatisk") : s.local.live_remux_mode == 2 ? T("Alltid") : T("Av");
     case AudioLang: return T(kLangs[index_of(kLangs, s.server.audio_language)].name);
     case SubMode: return T(kModes[index_of(kModes, s.server.subtitle_mode)].name);
     case SubLang: return T(kLangs[index_of(kLangs, s.server.subtitle_language)].name);
@@ -381,8 +385,8 @@ void SettingsScreen::change(Row r, int dir)
         settings::set_local(s.local);
         break;
     }
-    case LiveRemux:   /* Jelly5-IPTV: from the next channel */
-        s.local.live_remux = !s.local.live_remux;
+    case LiveRemux:   /* Jelly5-IPTV: Av, Automatisk, Alltid (from the next channel) */
+        s.local.live_remux_mode = cycle(s.local.live_remux_mode, 3);
         settings::set_local(s.local);
         break;
     case StillWatching:   /* Av, after 3 episodes, after 2 hours (from the next playback) */
@@ -570,9 +574,11 @@ Action SettingsScreen::input(uint32_t p)
         else if (m_row == DiagMark) {   /* a line to find in the log, and to put next to the server's */
             m_marks++;
             static const char *const mode_said[] = {"OFF", "live TV only", "every stream"};
-            const int mode = settings::get().local.late_skip_mode;
-            evo_bt("===== MARK %d: late-picture skip %s, utc=%lld =====", m_marks,
-                   mode_said[mode >= 0 && mode <= 2 ? mode : 1], (long long)std::time(nullptr));
+            static const char *const remux_said[] = {"off", "automatic", "always"};
+            const int mode = settings::get().local.late_skip_mode, remux = settings::get().local.live_remux_mode;
+            evo_bt("===== MARK %d: late-picture skip %s, live remux %s, utc=%lld =====", m_marks,
+                   mode_said[mode >= 0 && mode <= 2 ? mode : 1], remux_said[remux >= 0 && remux <= 2 ? remux : 0],
+                   (long long)std::time(nullptr));
             evo_boot_log_flush();
         }
         else if (m_row == DiagClear)
@@ -624,12 +630,12 @@ void SettingsScreen::draw(double, float dt)
     std::vector<const char *> notes = {
         T("Lyd, undertekster og autoavspilling lagres på kontoen din på serveren og gjelder i alle appene du bruker med den."),
         T("Oppskalering gjør video med lavere oppløsning enn TV-en skarpere (ikke HDR). AI er laget for animasjon."),
-        T("Pakk om direkte-TV: serveren sender kanalen som HLS uten å kode den på nytt, og etter et kort brudd fortsetter den der den slapp."),   /* Jelly5-IPTV */
+        T("Pakk om på serveren: Automatisk spiller kanalen direkte og går over til serverens HLS (uten ny koding) når den kobler til på nytt gang på gang. Alltid går rett dit."),   /* Jelly5-IPTV */
+        T("Hopp over sene bilder styrer også kuttet etter en gjentilkobling og vakten over maskinvaredekoderen på direkte-TV."),
         T("Språk følger PS5-en, eller velg her."),
         T("Jelly5 er fri programvare (GPL-3.0) og bygger på EVO Player og Nuvio PS5.")};
 #ifdef JELLY5_AVDIAG
     notes.push_back(T("Diagnoseloggen er /data/evoplayer/jelly5-diag.log på konsollen; hent den med FTP."));
-    notes.push_back(T("Hopp over sene bilder styrer også kuttet etter en gjentilkobling og vakten over maskinvaredekoderen på direkte-TV."));
 #endif
     if (seerr_service::config().enabled && seerr_service::config().tmdb_images)
         notes.push_back(T("Bilder rett fra TMDB: PS5-en henter Seerr-bildene fra TMDB, som da ser IP-adressen din."));

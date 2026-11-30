@@ -76,6 +76,14 @@ static volatile int s_http_reconnected = 0;
  * that file, and the server sends it (no jump to cut), whether the channel is the
  * server's remux or its transcode. Set at the demux thread's start, read in it. */
 static int s_splice_markable = 1;
+/* JELLY5_LIVEREMUX_V2: the splices marked since the app started (never reset; the
+ * player counts the ones in its own playback, live_remux.h). */
+static volatile long long s_splices = 0;
+
+long long evo_demux_splices(void)
+{
+    return __atomic_load_n(&s_splices, __ATOMIC_RELAXED);
+}
 
 void evo_demux_note_reconnect(void)
 {
@@ -1214,8 +1222,10 @@ void *demux_thread_func(void *arg) {
                                 playback_profile >= 3 ? 300 : 500);
 
             if (demux_thread_running) {
-                if (__atomic_exchange_n(&s_http_reconnected, 0, __ATOMIC_ACQ_REL) && s_splice_markable)
+                if (__atomic_exchange_n(&s_http_reconnected, 0, __ATOMIC_ACQ_REL) && s_splice_markable) {
                     pkt->flags |= EVO_PKT_FLAG_SPLICE;   /* JELLY5_SPLICE_V1 */
+                    __atomic_add_fetch(&s_splices, 1, __ATOMIC_RELAXED);
+                }
                 packet_queue_push_timed(&video_packet_queue, pkt,
                                         packet_dur_us(pkt));
                 dbg_video_packets++;

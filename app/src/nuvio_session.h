@@ -154,6 +154,9 @@ struct NuvioRequest {
     /* Jelly5: a Live TV channel (id is the channel's): no end, no seeking; a dropped
      * stream is joined again where it airs now, and the channels are app/livetv's. */
     bool live = false;
+    /* Jelly5-IPTV, JELLY5_LIVEREMUX_V2: a channel played directly that goes over to the
+     * server's remux once it keeps reconnecting (live_remux.h; result action "remux") */
+    bool live_remux_auto = false;
 
     /* A UI string in the viewer's language (Nuvio's translation), else fallback. */
     const char *str(const char *key, const char *fallback) const;
