@@ -91,6 +91,7 @@ int scePadInit(void);
 int sceKernelSendNotificationRequest(int, void *, unsigned long, int);
 int sceSystemServiceHideSplashScreen(void);
 void evo_log_alloc_state(const char *when);
+void evo_demux_note_reconnect(void);   /* JELLY5_SPLICE_V1 */
 extern int g_ps5_user_id;
 }
 
@@ -266,6 +267,11 @@ void av_log_to_boot_log(void *, int level, const char *fmt, va_list vl)
     /* Every JSON request over avio ends this way (no Content-Length): not news. */
     if (n && !std::strstr(line, "Stream ends prematurely"))
         evo_bt("ffmpeg[%d]: %s", level, line);
+    /* JELLY5_SPLICE_V1: the http layer reconnected and a live stream starts over at
+     * the server's live point. Only the player's demuxer reconnects (subtitle
+     * fetches turn it off); what to do about it is the player's (live TV only). */
+    if (std::strstr(line, "Will reconnect at"))
+        evo_demux_note_reconnect();
 }
 
 /* The app's start, as the linker lays it out (for the crash report's offsets).

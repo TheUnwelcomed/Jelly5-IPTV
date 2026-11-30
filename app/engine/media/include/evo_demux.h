@@ -58,6 +58,9 @@ double evo_demux_buffered_s(void);
 
 /* How far ahead a network stream reads (10..600 s), from the next open. */
 void evo_demux_set_net_readahead_s(int seconds);
+/* JELLY5_SPLICE_V1: the app's FFmpeg log hook, on "Will reconnect at": the next
+ * video packet read starts a splice (EVO_PKT_FLAG_SPLICE). */
+void evo_demux_note_reconnect(void);
 
 #ifdef __cplusplus
 }

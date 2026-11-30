@@ -65,6 +65,18 @@ extern AVPacket *video_video_pending_pkt;
 extern volatile int video_thread_running;  /* evo_playback.c */
 extern volatile int video_decode_parked;
 extern volatile int video_decode_hold;
+void evo_pb_live_guards_reset(void);      /* evo_playback.c: JELLY5_SPLICE_V1 */
+
+/* JELLY5_SPLICE_V1: FFmpeg's http layer has reconnected (the app's log hook saw
+ * "Will reconnect at"); the next video packet read is marked EVO_PKT_FLAG_SPLICE.
+ * The log line comes from inside the read that reconnected: this thread's
+ * av_read_frame(), or the open's probe before this thread starts. */
+static volatile int s_http_reconnected = 0;
+
+void evo_demux_note_reconnect(void)
+{
+    __atomic_store_n(&s_http_reconnected, 1, __ATOMIC_RELEASE);
+}
 extern volatile int audio_decode_hold;          /* evo_audio_out.c: the same handshake for audio */
 extern volatile int audio_decode_parked;
 extern volatile int audio_decode_thread_running;
@@ -278,6 +290,8 @@ packet_queue_clear(
     packet_queue_clear(
         &audio_packet_queue
     );
+    evo_pb_live_guards_reset();   /* JELLY5_SPLICE_V1: a seek starts at a keyframe */
+    __atomic_store_n(&s_http_reconnected, 0, __ATOMIC_RELEASE);
 
     if (video_pending_pkt) {
         av_packet_free(
@@ -1104,6 +1118,9 @@ void *demux_thread_func(void *arg) {
         s_readahead_us = net ? s_net_readahead_us : READAHEAD_LOCAL_US;
     }
     demux_recover_reset();
+    /* JELLY5_SPLICE_V1: the last stream's stop logs a reconnect too ("Will reconnect
+     * at ... Input/output error"); this one has not spliced yet */
+    __atomic_store_n(&s_http_reconnected, 0, __ATOMIC_RELEASE);
     s_recover_allowed = demux_recover_allowed_for(play_fmt);
     /* Budget by what the rings actually got: cap plus the quarter of
      * overshoot must still fit, or the packets past it fall back to the
@@ -1190,6 +1207,8 @@ void *demux_thread_func(void *arg) {
                                 playback_profile >= 3 ? 300 : 500);
 
             if (demux_thread_running) {
+                if (__atomic_exchange_n(&s_http_reconnected, 0, __ATOMIC_ACQ_REL))
+                    pkt->flags |= EVO_PKT_FLAG_SPLICE;   /* JELLY5_SPLICE_V1 */
                 packet_queue_push_timed(&video_packet_queue, pkt,
                                         packet_dur_us(pkt));
                 dbg_video_packets++;

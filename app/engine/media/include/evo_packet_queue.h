@@ -91,6 +91,14 @@ int packet_queue_find_key(PacketQueue *q, int64_t min_pts, int64_t *key_pts);
 /* Free the first n queued packets (the consumer's thread only). */
 void packet_queue_drop_front(PacketQueue *q, int n);
 
+/*
+ * JELLY5_SPLICE_V1: on the first video packet the demuxer reads after FFmpeg's
+ * http layer reconnected. A live stream starts over at the server's live point
+ * there, in the middle of a group of pictures. Ours: FFmpeg's flags stop at
+ * 0x10, and the decoders are given data, size and pts, never the flags.
+ */
+#define EVO_PKT_FLAG_SPLICE 0x40000000
+
 #ifdef __cplusplus
 }
 #endif

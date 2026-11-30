@@ -136,10 +136,13 @@ int evo_pb_decode_fatal(void) { return g_pb_decode_fatal; }
  * this on every (re)open — clearing only g_pb_decode_fatal leaves the streak
  * latched at the limit, so the first transient fatal after a reopen (e.g. the
  * FFmpeg-fallback reopen for #57) would re-trip it immediately. */
+void evo_pb_live_guards_reset(void);
+
 void evo_pb_reset_decode_fatal(void)
 {
     g_pb_decode_fatal   = 0;
     s_vdec_fatal_streak = 0;
+    evo_pb_live_guards_reset();   /* JELLY5_SPLICE_V1: every (re)open */
 }
 
 #ifdef EVO_APP_MODULE
@@ -566,6 +569,8 @@ static void prospero_video_queue_drain_nonkey(int max_packets)
  * queue's only consumer. Returns how many packets went (the one in hand
  * counted), -1 when no such keyframe is queued yet; *key_s, its pts in s.
  */
+static int s_splice_wait;   /* JELLY5_SPLICE_V1, below */
+
 static int video_cut_to_sound(int64_t pts_us, double behind_s, double *key_s)
 {
     if (!play_fmt || video_stream_index < 0)
@@ -589,8 +594,72 @@ static int video_cut_to_sound(int64_t pts_us, double behind_s, double *key_s)
         dropped++;
     }
     packet_queue_drop_front(&video_packet_queue, at);
+    s_splice_wait = 0;   /* it lands on a keyframe */
     *key_s = (double)key_pts * av_q2d(tb);
     return dropped;
+}
+
+/*
+ * JELLY5_SPLICE_V1. A reconnect starts a live stream over at the server's live
+ * point, in the middle of a group of pictures: what comes before the next
+ * keyframe refers to pictures the decoder never had. FFmpeg's decoder makes
+ * damaged pictures of them ("co located POCs unavailable"), and twice on Live
+ * TV (2026-11-29, 1080p60 H.264) the hardware decoder refused every packet
+ * from such a splice on (JELLY5_HWWATCH_V2). So from the packet the demuxer
+ * marked (EVO_PKT_FLAG_SPLICE) the decoder is given nothing until a whole
+ * keyframe: the picture holds instead, no longer than that group would have
+ * shown. At most SPLICE_WAIT_MAX_S of the stream, or SPLICE_WAIT_MAX_PACKETS
+ * without timestamps: a stream that does not mark its keyframes is fed on as
+ * before. A packet marked corrupt only, with no reconnect, is fed as before.
+ * Only where the late-picture skip acts (live TV; its Settings switch in a
+ * diagnostic build).
+ */
+#define SPLICE_WAIT_MAX_S       3.0
+#define SPLICE_WAIT_MAX_PACKETS 240
+static int     s_splice_dropped;
+static int64_t s_splice_from = AV_NOPTS_VALUE;   /* the stream's time base */
+static int64_t s_splice_last = AV_NOPTS_VALUE;
+
+/* 1: drop `p` (the next video packet for the decoder) */
+static int splice_drop(const AVPacket *p)
+{
+    const int key = (p->flags & AV_PKT_FLAG_KEY) && !(p->flags & AV_PKT_FLAG_CORRUPT);
+    const int64_t at = p->dts != AV_NOPTS_VALUE ? p->dts : p->pts;
+    if (!s_splice_wait) {
+        if (!(p->flags & EVO_PKT_FLAG_SPLICE) || key || !late_skip_applies())
+            return 0;
+        s_splice_wait = 1;
+        s_splice_dropped = 0;
+        s_splice_from = s_splice_last = at;
+    } else {
+        double span = 0.0;
+        if (at != AV_NOPTS_VALUE && s_splice_last != AV_NOPTS_VALUE && play_fmt && video_stream_index >= 0) {
+            const double tb = av_q2d(play_fmt->streams[video_stream_index]->time_base);
+            /* the splice may jump the timestamps too: a jump is not time waited */
+            const double step = (double)(at - s_splice_last) * tb;
+            if (step > 1.0 || step < -1.0)
+                s_splice_from += at - s_splice_last;
+            span = (double)(at - s_splice_from) * tb;
+        }
+        if (at != AV_NOPTS_VALUE)
+            s_splice_last = at;
+        if (key || s_splice_dropped >= SPLICE_WAIT_MAX_PACKETS || span > SPLICE_WAIT_MAX_S) {
+            evo_bt("nuvio: stream spliced by a reconnect - %d packet(s) dropped %s", s_splice_dropped,
+                   key ? "up to the next keyframe" : "with no keyframe in sight, fed on");
+            s_splice_wait = 0;
+            return 0;
+        }
+    }
+    s_splice_dropped++;
+    return 1;
+}
+
+/* A new stream or a seek: nothing waits for a keyframe (the decoder starts at one). */
+void evo_pb_live_guards_reset(void)
+{
+    s_splice_wait = 0;
+    s_splice_dropped = 0;
+    s_splice_from = s_splice_last = AV_NOPTS_VALUE;
 }
 
 static double evo_mono_s(void)   /* JELLY5_AVLATE_V2: a clock for the late-picture skip */
@@ -671,7 +740,7 @@ int decode_next_video_frame(void)
                     {
                         static const char *const mode_said[] = {"OFF (Settings)", "live TV only",
                                                                 "every stream (Settings)"};
-                        evo_bt("nuvio: late-picture skip %s - %s for this stream",
+                        evo_bt("nuvio: late-picture skip, splice and decoder guards %s - %s for this stream",
                                mode_said[g_late_skip_mode >= 0 && g_late_skip_mode <= 2 ? g_late_skip_mode : 1],
                                late_skip_applies() ? "on" : "off");
                     }
@@ -871,6 +940,11 @@ int decode_next_video_frame(void)
 
         if (!video_video_pending_pkt) {
             video_video_pending_pkt = packet_queue_pop(&video_packet_queue);
+            /* JELLY5_SPLICE_V1: after a reconnect, nothing until a keyframe */
+            while (video_video_pending_pkt && splice_drop(video_video_pending_pkt)) {
+                av_packet_free(&video_video_pending_pkt);
+                video_video_pending_pkt = packet_queue_pop(&video_packet_queue);
+            }
         }
 
         if (!video_video_pending_pkt) {
