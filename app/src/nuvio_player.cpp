@@ -87,6 +87,7 @@ extern volatile int pb_prebuffer_hold;
 extern int pb_prebuffer_packets;
 int evo_demux_seek_busy(void);
 void evo_demux_rebuffer(int64_t target_us, int max_ms);
+void evo_demux_rebuffer_live(int64_t target_us, int max_ms);   /* JELLY5_LIVECUSHION_V3 */
 float evo_demux_prebuffer_progress(void);
 double evo_demux_buffered_s(void);
 void evo_demux_set_net_readahead_s(int seconds);
@@ -1584,7 +1585,12 @@ extern "C" void nuvio_player_run(const char *json)
                  * cushion is a second more behind for as long as the channel plays. */
                 if (s.req.live) {
                     const int64_t cushion = live_cushion_us(s, s.rebuffers);
-                    evo_demux_rebuffer(cushion, live_refill_max_ms(cushion));
+                    /* JELLY5_LIVECUSHION_V3: its wait starts over when the feed comes back
+                     * after a pause, so the refill is not let go with nothing held */
+                    if (evo_pb_late_skip_off())
+                        evo_demux_rebuffer(cushion, live_refill_max_ms(cushion));
+                    else
+                        evo_demux_rebuffer_live(cushion, live_refill_max_ms(cushion));
                 } else
                     evo_demux_rebuffer(kRefillUs[std::min(s.rebuffers, 2)], 20000);
                 /* JELLY5_AVDIAG_V1: the starvation itself, with both clocks as it begins */

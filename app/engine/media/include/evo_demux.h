@@ -49,6 +49,9 @@ int evo_demux_seek_busy(void);
 /* Re-arm the pre-buffer mid-play (an underrun): decoders and clocks hold until
  * `target_us` of video is queued or `max_ms` passes. */
 void evo_demux_rebuffer(int64_t target_us, int max_ms);
+/* ...a live channel's: `max_ms` starts over once when packets come back after a 2 s
+ * gap, so a refill that began in a pause of the feed still fills (JELLY5_LIVECUSHION_V3). */
+void evo_demux_rebuffer_live(int64_t target_us, int max_ms);
 
 /* 0..1 toward the current pre-buffer target. */
 float evo_demux_prebuffer_progress(void);

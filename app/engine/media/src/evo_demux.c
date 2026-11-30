@@ -575,6 +575,11 @@ static int64_t s_audio_bytes_cap = NO_RING_BYTES_CAP;
  * raised (evo_demux_rebuffer), read by the demux thread. */
 static volatile long long s_prebuffer_deadline_ms = 0;
 static volatile int64_t   s_prebuffer_target_us   = PREBUFFER_OPEN_US;
+/* JELLY5_LIVECUSHION_V3: a live refill (evo_demux_rebuffer_live) gives itself its whole
+ * time again once, when packets come back after a gap this long. 0: not this refill. */
+#define PREBUFFER_GAP_MS 2000
+static volatile int       s_prebuffer_wait_again_ms = 0;
+static volatile long long s_prebuffer_last_pkt_ms   = 0;
 
 /*
  * At or over its budget. `scale` > 1 is the bounded overshoot allowed while
@@ -683,6 +688,7 @@ static void prebuffer_check(int ended)
         return;
 
     pb_prebuffer_hold = 0;
+    s_prebuffer_wait_again_ms = 0;
     {
         char d[80];
         snprintf(d, sizeof d, "%s packets=%d held_ms=%lld target_ms=%lld",
@@ -696,15 +702,41 @@ static void prebuffer_check(int ended)
     }
 }
 
-/* Re-arm the pre-buffer mid-play: the decoders park, the clocks hold, and the
- * demux thread refills `target_us` of video (or gives up at `max_ms`) before
- * playback carries on - one clean pause instead of a stutter per frame. */
-void evo_demux_rebuffer(int64_t target_us, int max_ms)
+/*
+ * JELLY5_LIVECUSHION_V3: a packet in a live refill. The deadline only fires when a
+ * packet comes (prebuffer_check runs per packet), so a refill that began in a pause
+ * of the feed longer than its time let the player go with the first packet back,
+ * nothing held: "deadline packets=0 held_ms=0", the picture moved for a moment and the
+ * player stopped again, a second rebuffer for the same pause. On 2026-11-29 (Cartoon
+ * Network, its feed pausing for 8 to 17 s) nine refills ended so, with at most 1 s held,
+ * played directly, through the server's remux and transcoded, one of them after the
+ * server had been away for 11 s.
+ * So once in each live refill, packets back after a gap of PREBUFFER_GAP_MS give it
+ * its whole time again from then.
+ */
+static void prebuffer_note_packet(void)
+{
+    if (!pb_prebuffer_hold || s_prebuffer_wait_again_ms <= 0)
+        return;
+    const long long t = now_ms();
+    if (t - s_prebuffer_last_pkt_ms >= PREBUFFER_GAP_MS) {
+        char d[48];
+        snprintf(d, sizeof d, "data back after %lld ms", t - s_prebuffer_last_pkt_ms);
+        pp_stage_bc("P8_03_REBUFFER_AGAIN", d);
+        s_prebuffer_deadline_ms = t + s_prebuffer_wait_again_ms;
+        s_prebuffer_wait_again_ms = 0;
+    }
+    s_prebuffer_last_pkt_ms = t;
+}
+
+static void rebuffer_arm(int64_t target_us, int max_ms, int again)
 {
     if (target_us > s_readahead_us - 1000000)
         target_us = s_readahead_us - 1000000;
-    s_prebuffer_target_us   = target_us;
-    s_prebuffer_deadline_ms = now_ms() + max_ms;
+    s_prebuffer_target_us     = target_us;
+    s_prebuffer_deadline_ms   = now_ms() + max_ms;
+    s_prebuffer_last_pkt_ms   = now_ms();
+    s_prebuffer_wait_again_ms = again ? max_ms : 0;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     pb_prebuffer_hold = 1;
     {
@@ -712,6 +744,21 @@ void evo_demux_rebuffer(int64_t target_us, int max_ms)
         snprintf(d, sizeof d, "target_ms=%lld", (long long)(target_us / 1000));
         pp_stage_bc("P8_03_REBUFFER", d);
     }
+}
+
+/* Re-arm the pre-buffer mid-play: the decoders park, the clocks hold, and the
+ * demux thread refills `target_us` of video (or gives up at `max_ms`) before
+ * playback carries on - one clean pause instead of a stutter per frame. */
+void evo_demux_rebuffer(int64_t target_us, int max_ms)
+{
+    rebuffer_arm(target_us, max_ms, 0);
+}
+
+/* ...and a live channel's: its `max_ms` starts over once, when the feed comes back
+ * after a pause (JELLY5_LIVECUSHION_V3, prebuffer_note_packet). */
+void evo_demux_rebuffer_live(int64_t target_us, int max_ms)
+{
+    rebuffer_arm(target_us, max_ms, 1);
 }
 
 void evo_demux_set_net_readahead_s(int seconds)
@@ -1122,6 +1169,7 @@ void *demux_thread_func(void *arg) {
      * starts reading rather than from when it was created. */
     s_prebuffer_target_us   = PREBUFFER_OPEN_US;
     s_prebuffer_deadline_ms = now_ms() + (long long)pb_prebuffer_max_ms;
+    s_prebuffer_wait_again_ms = 0;   /* (the open's own wait, as it was) */
 
     {
         const char *u = (play_fmt && play_fmt->url) ? play_fmt->url : "";
@@ -1206,6 +1254,7 @@ void *demux_thread_func(void *arg) {
             continue;
         }
         demux_note_packet(pkt);
+        prebuffer_note_packet();   /* JELLY5_LIVECUSHION_V3 */
 
         video_decode_done = 0;
         prebuffer_check(0);
