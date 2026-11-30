@@ -151,6 +151,59 @@ static void test_a_catch_up_goes_on_to_the_finish(void)
     shown_for(&h, 0.10, 5.0, "after the catch-up, between the finish and the threshold");
 }
 
+/* Rule 7: one picture every 16.7 ms, `lag` behind; is a cut due after its step? */
+static int cut_step(evo_late_skip *s, double lag, int settled, double now, int pic)
+{
+    evo_late_skip_note note;
+    (void)evo_late_skip_step(s, lag, us(pic / 60.0), 1.0 / 60.0, 1.0, settled, now, &note);
+    return evo_late_skip_cut_due(s, lag, settled, now);
+}
+
+static void test_seconds_behind_cut_to_the_keyframe(void)
+{
+    evo_late_skip s;
+    double now = 10.0;
+    int pic = 0;
+    evo_late_skip_reset(&s);
+
+    /* A lag a catch-up handles (1 s and under) never asks for a cut */
+    for (; now < 13.0; now += 1.0 / 60.0, pic++)
+        CHECK(!cut_step(&s, EVO_LATE_SKIP_CUT_S - 0.01, 1, now, pic), "a cut for %.2f s behind", EVO_LATE_SKIP_CUT_S - 0.01);
+
+    /* 8 s behind: not before the hold... */
+    evo_late_skip_reset(&s);
+    now = 20.0;
+    CHECK(!cut_step(&s, 8.0, 1, now, pic++), "a cut at the first late picture");
+    for (now += 1.0 / 60.0; now < 20.0 + EVO_LATE_SKIP_HOLD_S - 0.02; now += 1.0 / 60.0, pic++)
+        CHECK(!cut_step(&s, 8.0, 1, now, pic), "a cut inside the hold at %.3f s", now - 20.0);
+    /* ...nor while the sound has not settled (rule 5; that also ends the reading) */
+    CHECK(!cut_step(&s, 8.0, 0, now, pic++), "a cut with the sound unsettled");
+    for (double t0 = now; now < t0 + EVO_LATE_SKIP_HOLD_S - 0.02; now += 1.0 / 60.0, pic++)
+        CHECK(!cut_step(&s, 8.0, 1, now, pic), "a cut inside the hold after the sound settled");
+    now += 0.04;
+    CHECK(cut_step(&s, 8.0, 1, now, pic++), "no cut after the hold, 8 s behind");
+    /* (and on its own, cut_due asks for the sound to have settled) */
+    CHECK(!evo_late_skip_cut_due(&s, 8.0, 0, now), "due with the sound unsettled");
+
+    /* no keyframe there yet: asked again only after the retry */
+    evo_late_skip_cut_later(&s, now);
+    CHECK(!cut_step(&s, 8.0, 1, now + EVO_LATE_SKIP_CUT_RETRY_S / 2, pic++), "asked again before the retry");
+    CHECK(cut_step(&s, 8.0, 1, now + EVO_LATE_SKIP_CUT_RETRY_S + 0.001, pic++), "not asked again after the retry");
+
+    /* cut: none for the quiet time, while the decoder's last old pictures come out */
+    now += EVO_LATE_SKIP_CUT_RETRY_S + 0.001;
+    evo_late_skip_cut_done(&s, now);
+    for (double t0 = now; now < t0 + EVO_LATE_SKIP_CUT_QUIET_S - 0.02; now += 1.0 / 60.0, pic++)
+        CHECK(!cut_step(&s, 8.0, 1, now, pic), "a second cut %.2f s after the first", now - t0);
+    now += 0.04;
+    CHECK(cut_step(&s, 8.0, 1, now, pic++), "no cut after the quiet time, still 8 s behind");
+
+    /* a new stream or a seek starts from nothing */
+    evo_late_skip_cut_done(&s, now);
+    evo_late_skip_reset(&s);
+    CHECK(s.cut_after == 0.0, "reset left cut_after at %.2f", s.cut_after);
+}
+
 static void test_a_lag_that_comes_and_goes_never_skips(void)
 {
     /* The sound clock's steps: late for 50 ms, in step for 150 ms, for a minute. */
@@ -671,6 +724,7 @@ int main(void)
 {
     test_hold_then_runs_of_two();
     test_a_catch_up_goes_on_to_the_finish();
+    test_seconds_behind_cut_to_the_keyframe();
     test_a_lag_that_comes_and_goes_never_skips();
     test_slow_pictures_stand_down_and_back_off();
     test_reset_and_break();

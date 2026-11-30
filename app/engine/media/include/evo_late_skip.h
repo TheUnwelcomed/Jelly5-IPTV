@@ -78,6 +78,20 @@
  *     wait would give the gain back every time, and the catch-up would get
  *     nowhere (rule 3 would stand it down again and again, the picture still
  *     behind).
+ *  7. (JELLY5_AVLATE_V6) Seconds behind is not caught up picture by picture.
+ *     A splice can leave the picture there: after a reconnect on Live TV
+ *     (2026-11-29) the sound came back 8.1 s ahead of the picture, and the
+ *     catch-up skipped 315 pictures in runs of two - 4 s of the picture
+ *     racing. When the lag has read over EVO_LATE_SKIP_CUT_S for the hold and
+ *     the sound has settled, evo_late_skip_cut_due() says so and the caller
+ *     drops the queued pictures up to the first keyframe at the sound (no
+ *     earlier than EVO_LATE_SKIP_CUT_EARLY_S before it): the picture holds
+ *     until the sound reaches that keyframe. Not decoded, those pictures cost
+ *     nothing, so it works on a decoder that cannot keep up as well. With no
+ *     such keyframe queued yet it asks again EVO_LATE_SKIP_CUT_RETRY_S later
+ *     (the catch-up goes on meanwhile); after a cut, not again for
+ *     EVO_LATE_SKIP_CUT_QUIET_S, while the decoder's last pictures from before
+ *     it come out.
  */
 #pragma once
 
@@ -97,6 +111,10 @@ extern "C" {
 #define EVO_LATE_SKIP_QUIET_MAX_S 60.0  /* the longest */
 #define EVO_LATE_SKIP_MAX_STEP_S  0.25  /* a timestamp step per picture above this is a jump, not a rate */
 #define EVO_LATE_SKIP_SHIFT_MAX_S 8.0   /* a jump not heard after this long: the count is off, not the sound */
+#define EVO_LATE_SKIP_CUT_S       1.0   /* rule 7: s behind the sound: cut to the keyframe there */
+#define EVO_LATE_SKIP_CUT_EARLY_S 0.3   /* ...a keyframe this much before the sound will do */
+#define EVO_LATE_SKIP_CUT_RETRY_S 0.1   /* no keyframe there yet: ask again after this */
+#define EVO_LATE_SKIP_CUT_QUIET_S 5.0   /* after a cut, none for this long */
 
 typedef struct {
     double    late_since;   /* when the lag began to read late without a break; < 0: it does not */
@@ -114,6 +132,7 @@ typedef struct {
     long long shift_seen;
     long long shift_mark;   /* sound decoded when the shift moved, in samples; < 0: nothing waits to be heard */
     double    shift_at;     /* when it moved */
+    double    cut_after;    /* rule 7: no cut before then */
 } evo_late_skip;
 
 enum {
@@ -156,6 +175,29 @@ static inline void evo_late_skip_reset(evo_late_skip *s)
     s->shift_seen = 0;
     s->shift_mark = -1;
     s->shift_at = 0.0;
+    s->cut_after = 0.0;
+}
+
+/*
+ * Rule 7, after evo_late_skip_step() for the same picture (it keeps late_since).
+ * Returns 1 when the caller should cut the queue to the keyframe at the sound;
+ * then it calls evo_late_skip_cut_done() if it cut, evo_late_skip_cut_later()
+ * if no such keyframe is queued yet.
+ */
+static inline int evo_late_skip_cut_due(const evo_late_skip *s, double behind_s, int sound_settled, double now_s)
+{
+    return sound_settled && behind_s > EVO_LATE_SKIP_CUT_S && s->late_since >= 0.0 &&
+           now_s - s->late_since >= EVO_LATE_SKIP_HOLD_S && now_s >= s->cut_after;
+}
+
+static inline void evo_late_skip_cut_done(evo_late_skip *s, double now_s)
+{
+    s->cut_after = now_s + EVO_LATE_SKIP_CUT_QUIET_S;
+}
+
+static inline void evo_late_skip_cut_later(evo_late_skip *s, double now_s)
+{
+    s->cut_after = now_s + EVO_LATE_SKIP_CUT_RETRY_S;
 }
 
 /*

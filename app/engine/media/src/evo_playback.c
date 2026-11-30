@@ -559,6 +559,40 @@ static void prospero_video_queue_drain_nonkey(int max_packets)
 
 
 
+/*
+ * JELLY5_AVLATE_V6 (rule 7 in evo_late_skip.h): drop the queued pictures up to
+ * the first keyframe at the sound, pts_us + behind_s, or no more than
+ * EVO_LATE_SKIP_CUT_EARLY_S before it. The decode thread's own: it is the
+ * queue's only consumer. Returns how many packets went (the one in hand
+ * counted), -1 when no such keyframe is queued yet; *key_s, its pts in s.
+ */
+static int video_cut_to_sound(int64_t pts_us, double behind_s, double *key_s)
+{
+    if (!play_fmt || video_stream_index < 0)
+        return -1;
+    const AVRational tb = play_fmt->streams[video_stream_index]->time_base;
+    const int64_t want_us = pts_us + (int64_t)((behind_s - EVO_LATE_SKIP_CUT_EARLY_S) * 1000000.0);
+    const int64_t min_pts = av_rescale_q(want_us, (AVRational){ 1, 1000000 }, tb);
+    AVPacket *held = video_video_pending_pkt;
+    if (held && (held->flags & AV_PKT_FLAG_KEY) && !(held->flags & AV_PKT_FLAG_CORRUPT) &&
+        held->pts != AV_NOPTS_VALUE && held->pts >= min_pts) {
+        *key_s = (double)held->pts * av_q2d(tb);
+        return 0;
+    }
+    int64_t key_pts = AV_NOPTS_VALUE;
+    const int at = packet_queue_find_key(&video_packet_queue, min_pts, &key_pts);
+    if (at < 0)
+        return -1;
+    int dropped = at;
+    if (held) {
+        av_packet_free(&video_video_pending_pkt);
+        dropped++;
+    }
+    packet_queue_drop_front(&video_packet_queue, at);
+    *key_s = (double)key_pts * av_q2d(tb);
+    return dropped;
+}
+
 static double evo_mono_s(void)   /* JELLY5_AVLATE_V2: a clock for the late-picture skip */
 {
     struct timespec ts;
@@ -736,6 +770,20 @@ int decode_next_video_frame(void)
                     else if (note.what == EVO_LATE_NOTE_STOOD_DOWN)
                         evo_bt("nuvio: picture %.2f s behind the sound, but pictures come at %.1fx - %d frame(s) skipped, no skipping for %.0f s",
                                note.worst_s, note.rate, note.skipped, note.quiet_s);
+                    /* rule 7 (JELLY5_AVLATE_V6): seconds behind, the queue is cut to the
+                     * keyframe at the sound instead of racing the picture there */
+                    if (pf.pts_us != INT64_MIN &&
+                        evo_late_skip_cut_due(&g_late_skip, behind, settled, now_mono)) {
+                        double key_s = 0.0;
+                        const int cut = video_cut_to_sound(pf.pts_us, behind, &key_s);
+                        if (cut >= 0) {
+                            evo_late_skip_cut_done(&g_late_skip, now_mono);
+                            evo_bt("nuvio: picture %.2f s behind the sound - %d packet(s) cut, on to the keyframe %.2f s ahead",
+                                   behind, cut, key_s - (double)pf.pts_us / 1000000.0);
+                        } else {
+                            evo_late_skip_cut_later(&g_late_skip, now_mono);
+                        }
+                    }
                     if (skip) {
                         video_late_skips++;
                         return 1;              /* the frame stays unshown; the next call decodes the next */

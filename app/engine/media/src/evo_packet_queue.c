@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <libavcodec/defs.h>
+#include <libavutil/avutil.h>   /* AV_NOPTS_VALUE (JELLY5_AVLATE_V6) */
 #include <libavutil/buffer.h>
 
 /* ---------------------------------------------------------------------------
@@ -271,4 +272,31 @@ int packet_queue_count(PacketQueue *q) {
     int c = q->count;
     pthread_mutex_unlock(&q->mutex);
     return c;
+}
+
+/* JELLY5_AVLATE_V6 */
+int packet_queue_find_key(PacketQueue *q, int64_t min_pts, int64_t *key_pts) {
+    int found = -1;
+    pthread_mutex_lock(&q->mutex);
+    for (int i = 0, at = q->read; i < q->count; i++, at = (at + 1) % PACKET_QUEUE_SIZE) {
+        const AVPacket *p = q->packets[at];
+        if (p && (p->flags & AV_PKT_FLAG_KEY) && !(p->flags & AV_PKT_FLAG_CORRUPT) &&
+            p->pts != AV_NOPTS_VALUE && p->pts >= min_pts) {
+            found = i;
+            if (key_pts)
+                *key_pts = p->pts;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&q->mutex);
+    return found;
+}
+
+void packet_queue_drop_front(PacketQueue *q, int n) {
+    while (n-- > 0) {
+        AVPacket *p = packet_queue_pop(q);
+        if (!p)
+            break;
+        av_packet_free(&p);
+    }
 }

@@ -79,6 +79,18 @@ AVPacket *packet_queue_pop(PacketQueue *q);
 /* Current number of queued packets. */
 int packet_queue_count(PacketQueue *q);
 
+/*
+ * JELLY5_AVLATE_V6: how many packets come before the first keyframe (not
+ * corrupt) whose pts, in the stream's time base, is at least min_pts; -1 when
+ * none is queued; *key_pts, that keyframe's pts. Only the consumer pops, so
+ * those packets are still at the front when it drops them with
+ * packet_queue_drop_front().
+ */
+int packet_queue_find_key(PacketQueue *q, int64_t min_pts, int64_t *key_pts);
+
+/* Free the first n queued packets (the consumer's thread only). */
+void packet_queue_drop_front(PacketQueue *q, int n);
+
 #ifdef __cplusplus
 }
 #endif
