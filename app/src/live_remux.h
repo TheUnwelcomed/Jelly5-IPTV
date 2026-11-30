@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <map>
 #include <string>
 
 namespace live_remux {
@@ -41,6 +42,31 @@ inline bool splice(Watch &w, double now_s)
 
 /* The first of the splices that made splice() true: the span they came in. */
 inline double first_of_last(const Watch &w) { return w.at[w.count % kSplices]; }
+
+/* JELLY5_LIVEREMUX_V4: the channels whose remux did not play (it never opened, showed no
+ * picture, broke off for good, or the server could not make it in time) in the last
+ * kFailedS: the app plays them directly meanwhile, whatever Pakk om på serveren says, so
+ * zapping back is not another 20 s of the tuning screen and a fallback. Not for the rest
+ * of the session: on 2026-11-29 Cartoon Network's remux did not open twice, 35 s apart,
+ * and opened in 2.4 s 76 s after that. */
+constexpr double kFailedS = 300.0;
+
+struct Failures {
+    std::map<std::string, double> at;   /* channel id -> when its remux last failed */
+};
+
+inline void failed(Failures &f, const std::string &id, double now_s)
+{
+    for (auto it = f.at.begin(); it != f.at.end();)   /* (the old ones go) */
+        it = now_s - it->second >= kFailedS ? f.at.erase(it) : ++it;
+    f.at[id] = now_s;
+}
+
+inline bool failed_lately(const Failures &f, const std::string &id, double now_s)
+{
+    const auto it = f.at.find(id);
+    return it != f.at.end() && now_s - it->second < kFailedS;
+}
 
 /* JELLY5_LIVEREMUX_V3: an HLS playlist's first line that is not a tag (Jellyfin's master
  * names its variant so), resolved against the playlist's own URL; empty when none. */

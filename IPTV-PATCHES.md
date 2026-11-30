@@ -12,13 +12,14 @@ message:
 | JELLY5_AVLATE_V5 | a catch-up, once begun, goes on until the picture is under 0.06 s behind the sound (it stopped under 0.15 s and left the picture 0.12 to 0.20 s behind for minutes); `lateskip=` in the log counts from 0 for each stream |
 | JELLY5_AVLATE_V6 | a picture more than 1 s behind the sound (after a splice) is not raced there in runs of two: the queued pictures up to the keyframe at the sound are dropped, and the picture holds until the sound reaches it (it was 4 s of the picture racing to make up 7.6 s) |
 | JELLY5_SPLICE_V1 | after FFmpeg's http layer reconnects, a live stream starts over in the middle of a group of pictures; from there the decoder gets nothing until a whole keyframe (at most 3 s), so it neither makes damaged pictures of them nor, as the hardware decoder did three times, refuses everything after |
-| JELLY5_LIVEREMUX_V3 | *Automatisk*'s handoff: the channel plays on from its buffer while the server's remux is made ready (PlaybackInfo, then its master and variant playlists, which start the server's job and answer once its first segment is there), and goes over once it is, or the buffer runs low, or 15 s pass. It went through 8.8 s of the tuning screen and lost the 23 s buffered (2026-11-29, Cartoon Network). A remux made ready and not used is closed |
+| JELLY5_LIVEREMUX_V3 | *Automatisk*'s handoff: the channel plays on from its buffer while the server's remux is made ready (PlaybackInfo, then its master and variant playlists, which start the server's job and answer once its first segment is there), and goes over once it is (V4: only then). It went through 8.8 s of the tuning screen and lost the 23 s buffered (2026-11-29, Cartoon Network). A remux made ready and not used is closed |
 | JELLY5_AVLATE_V7 | a rebuffer holds the sound with the picture, as the HDMI bitstream path already did: the decoded sound played on for up to 0.5 s while the picture stood, so the picture came back 0.37-0.50 s behind and was raced there (2026-11-29: 0.09 s behind as one began, 0.46 s after it) |
 | JELLY5_LIVECUSHION_V1 | a live channel played directly refills 2 s at its first rebuffer, 3 s at the next within 120 s, then 4 s (it was 2 s each time: on a feed that comes in bursts, eight rebuffers in 190 s); a playlist keeps 3 s, the open keeps 2 s |
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
 | JELLY5_LIVEREMUX_V1 | Settings, Direkte-TV, *Pakk om på serveren* (Remux on the server): a channel comes as the server's HLS with its video copied, not as the server's raw live stream, so a dropped connection picks up in the segment it broke off in instead of starting over at the live point (a splice); a playlist's reconnect is not taken for a splice |
-| JELLY5_LIVEREMUX_V2 | the same switch's *Automatisk* (Automatic): a channel plays directly, and goes over to the server's remux once reconnects have spliced it three times within two minutes (each at least 10 s after the last one counted); it then starts there for as long as Jelly5 runs. *Alltid* (Always) goes there at once, *Av* (Off) never; off at first. The rule is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
+| JELLY5_LIVEREMUX_V2 | the same switch's *Automatisk* (Automatic): a channel plays directly, and goes over to the server's remux once reconnects have spliced it three times within two minutes (each at least 10 s after the last one counted); once its remux has played (V4), it starts there for as long as Jelly5 runs. *Alltid* (Always) goes there at once, *Av* (Off) never; off at first. The rule is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
+| JELLY5_LIVEREMUX_V4 | a remux that does not play goes back to direct play. One that never opens, shows no picture in 30 s or breaks off for good ends without the error screen: the channel plays directly, and its remux is not tried again for five minutes. *Automatisk* goes over only once the remux is ready, not when the buffer runs low, and stays direct when the server cannot make it. A channel starts on the remux next time only after its remux has played. On 2026-11-29 (Cartoon Network) the switch came with 0.5 s buffered, the remux did not open in 20 s, twice, and the channel stayed on it for the session. The memory is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 
 V5, V6, V7, SPLICE_V1, HWWATCH_V2 and LIVECUSHION_V1 act only where the late-picture skip does: live TV, as Settings,
 Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
@@ -26,7 +27,7 @@ Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
 a splice.)
 
-LIVEREMUX_V1 and V2 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0. Both
+LIVEREMUX_V1 to V4 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0. Both
 switches are in Settings' Direkte-TV section (Live TV), in every build; Diagnostikk keeps the log's.
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
@@ -136,7 +137,7 @@ What to read in the log:
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
 
-## Remuxing live TV on the server (LIVEREMUX_V1, V2)
+## Remuxing live TV on the server (LIVEREMUX_V1 to V4)
 
 Settings, Direkte-TV, *Pakk om på serveren* (from the next channel):
 
@@ -144,11 +145,15 @@ Settings, Direkte-TV, *Pakk om på serveren* (from the next channel):
 - *Automatisk* (Automatic): a channel plays directly until reconnects have spliced it three times
   within two minutes, each at least 10 s after the last one counted. Then it plays on from its
   buffer while the app has the server make its remux ready (V3), and goes over to it once it is
-  ready (or the buffer runs low, or 15 s pass, behind the tuning screen as before); for as long as
-  Jelly5 runs, that channel starts there. A run of reconnects during one stall counts once,
+  ready (V4); a rebuffer meanwhile is the one the channel has anyway. When the server cannot make it
+  in time, the channel plays on directly. Once its remux has played, that channel starts there for
+  as long as Jelly5 runs. A run of reconnects during one stall counts once,
   a lone cut of the host's :443 (or two in the two minutes) keeps direct play, and a reconnect that
   brings nothing back (the server away) is no splice, so an outage goes on retrying the direct stream.
 - *Alltid* (Always): every channel through the server's remux.
+- With either, a remux that does not play is not an error (V4). If it never opens, shows no picture
+  in 30 s, or breaks off and six tries fail, the channel plays directly, and its remux is not tried
+  again for five minutes.
 
 Through the remux, a channel's PlaybackInfo allows neither direct play nor a direct stream; stream
 copy stays allowed. Jellyfin 10.11.4
@@ -177,8 +182,16 @@ What to read in the log:
 - `nuvio: live: spliced by reconnects 3 times in 35 s - the server's remux is being made ready, 21.2 s
   buffered`, then `the server's remux is ready after 6.9 s - on through the server's remux`,
   `jelly5: <channel> again, through the server's remux` and `jelly5: the server's remux, made
-  ready while the channel played`: it went over (V3). `the buffer ran low`, `no remux yet` or `could
-  not be made ready` in place of `is ready`: it went over the old way, this stream closed first.
+  ready while the channel played`: it went over (V3). `no second stream of the channel` in place of
+  `the server's remux is ready`: it went over the old way, this stream closed first.
+- `jelly5: the server's remux was not ready after 12.3 s`, then `nuvio: live: the server's remux was
+  not made ready (12.4 s) - the channel plays on directly`: it stayed direct (V4), and that channel
+  is not tried again for five minutes. `no answer from the server for the server's remux` before it:
+  the server was away (a :443 cut), the direct stream rides it out, and the channel is not held
+  against.
+- `nuvio: the server's remux did not open - back to the channel's direct stream` (or `showed no
+  picture in 30 s`, `broke off for good`), then `jelly5: <channel> again, directly - the server's
+  remux did not play`: the fallback (V4). The play line after it has no `live remux asked`.
 - `jelly5: play <channel> (<id>) DirectStream DirectPlayError - live remux asked`: the server copies
   the video (the player's stats say *Direktestrøm*). `Transcode` there: it encodes.
 - On the server, the job's FFmpeg log starts with `Wrapper WEBFRONT: stock + omit_endlist + list=40`
@@ -200,3 +213,7 @@ The console test:
    Then a channel that plays cleanly (Disney XD) for 10 minutes: it stays direct (`DirectPlay` in the
    play line, no "on through the server's remux"). Back to the first channel: it starts through the
    remux at once.
+6. The fallback (V4): *Alltid*, and a channel the server cannot remux in 20 s (Cartoon Network was one
+   on 2026-11-29). Pass: after the tuning screen it plays directly, with no error screen; changing
+   back to it within five minutes plays it directly at once. With *Automatisk*, a channel that trips
+   while its feed is slow stays direct (the `plays on directly` line), with no tuning screen.

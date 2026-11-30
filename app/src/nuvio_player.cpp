@@ -437,6 +437,7 @@ struct Session {
     long long splices_seen = 0;       /* JELLY5_LIVEREMUX_V2: evo_demux_splices() last read */
     live_remux::Watch remux_watch;    /* ...and this playback's splices */
     double remux_warm_since = 0;      /* JELLY5_LIVEREMUX_V3: the server's remux being made ready */
+    bool remux_gave_up = false;       /* JELLY5_LIVEREMUX_V4: the server did not make it: directly from here on */
         double vq_empty_since = 0;        /* underrun watch */
     int rebuffers = 0;
     double last_rebuffer_at = -1e9;
@@ -1239,6 +1240,18 @@ static void stop_for_remux(Session &s)
     s.res.action = "remux";
 }
 
+/* JELLY5_LIVEREMUX_V4: the server's remux of a channel did not play (it never opened,
+ * showed no picture, or broke off for good): the app plays the channel directly, not
+ * the error screen (the request's liveRemuxFallback). On 2026-11-29 a remux that did
+ * not open in 20 s ended at "The channel couldn't be opened", twice. */
+static void stop_for_direct(Session &s, const char *why)
+{
+    evo_bt("nuvio: the server's remux %s - back to the channel's direct stream", why);
+    s.done = true;
+    s.res.state = "stopped";
+    s.res.action = "direct";
+}
+
 static int64_t live_cushion_us(const Session &s, int step = 0)
 {
     if (evo_stream_io_url_is_playlist(s.req.url.c_str()))
@@ -1250,6 +1263,10 @@ static int64_t live_cushion_us(const Session &s, int step = 0)
 static bool connection_dropped(Session &s, double now, bool keep_pos = false)
 {
     if (s.drop_retries >= 6) {
+        if (s.req.live_remux_fallback) {
+            stop_for_direct(s, "broke off for good");
+            return true;
+        }
         s.failed = true;
         s.error = s.req.str("connection_gone", "The connection to the server was lost.");
         return true;
@@ -1399,6 +1416,8 @@ extern "C" void nuvio_player_run(const char *json)
                     s.res.state = "stopped";
                 } else if (!s.job.ok && s.drop_retries > 0) {
                     connection_dropped(s, now, true);   /* still gone: wait and try again */
+                } else if (!s.job.ok && s.req.live_remux_fallback) {
+                    stop_for_direct(s, "did not open");
                 } else if (!s.job.ok) {
                     s.failed = true;
                     s.error = s.req.str("open_failed", "This stream could not be opened. The link may have "
@@ -1556,9 +1575,15 @@ extern "C" void nuvio_player_run(const char *json)
              * reconnects stops here, and the app asks for it again through the
              * server's remux (live_remux.h has the rule). */
             /* JELLY5_LIVEREMUX_V3: and plays on from its buffer while the app makes the
-             * server's remux ready; over to it once it is (or the buffer runs low, or 15 s
-             * pass), not through 9 s of the tuning screen and the buffer thrown away. */
-            if (s.req.live_remux_auto) {
+             * server's remux ready, not through 9 s of the tuning screen and the buffer
+             * thrown away. V4: over to it only once it is ready. Not when the buffer runs
+             * low: on 2026-11-29 (Cartoon Network) 0.5 s were left at the third splice, the
+             * switch came at once, and the remux, asked for again after the stream closed,
+             * did not open in 20 s. A rebuffer meanwhile is the one the channel has without
+             * the remux. Not made by the server in time: the channel plays on directly. No
+             * second stream of the channel (a tuner that will not share it): the old way,
+             * this one closed first and the remux asked for after it. */
+            if (s.req.live_remux_auto && !s.remux_gave_up) {
                 const long long n = evo_demux_splices();
                 if (n != s.splices_seen) {
                     s.splices_seen = n;
@@ -1577,20 +1602,22 @@ extern "C" void nuvio_player_run(const char *json)
                     }
                 }
                 if (s.remux_warm_since > 0) {
-                    /* Not made (a tuner that will not share the channel, say): the old way,
-                     * this stream closed first and the remux asked for after it. */
-                    const int state = s_remux_state ? s_remux_state() : -1;
+                    /* (the app's remux_prepare_state: 0 being made, 1 ready, -1 no second
+                     * stream of the channel, -2 not made) */
+                    const int state = s_remux_state ? s_remux_state() : -2;
                     const double waited = now - s.remux_warm_since;
-                    const bool low = evo_demux_buffered_s() < 1.0;
-                    if (state != 0 || low || waited > 15.0) {
+                    if (state == 1 || state == -1) {
                         evo_bt("nuvio: live: %s after %.1f s - on through the server's remux",
-                               state == 1    ? "the server's remux is ready"
-                               : state == -1 ? "the server's remux could not be made ready"
-                               : low         ? "the buffer ran low"
-                                             : "no remux yet",
+                               state == 1 ? "the server's remux is ready" : "no second stream of the channel",
                                waited);
                         stop_for_remux(s);
                         continue;
+                    }
+                    if (state != 0 || waited > 60.0) {   /* (60 s: its requests' own limits are shorter) */
+                        evo_bt("nuvio: live: the server's remux was not made ready (%.1f s) - the channel plays on directly",
+                               waited);
+                        s.remux_warm_since = 0;
+                        s.remux_gave_up = true;
                     }
                 }
             }
@@ -1667,6 +1694,10 @@ extern "C" void nuvio_player_run(const char *json)
             s.st.open_progress = 0;
         }
         if (!s.started && !s.failed && s.opened && now - s.open_started > 30.0) {
+            if (s.req.live_remux_fallback) {
+                stop_for_direct(s, "showed no picture in 30 s");
+                continue;
+            }
             s.failed = true;
             s.error = s.req.str("did_not_start", "Playback did not start. The source may be too slow or unavailable.");
         }

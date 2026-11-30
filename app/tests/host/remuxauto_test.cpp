@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Host test of the automatic live remux's rule (src/live_remux.h): splices fed at
- * given times, and when the channel goes over to the server's remux; and the playlist
- * entry its warm-up asks for (first_entry).
+ * given times, and when the channel goes over to the server's remux; the playlist
+ * entry its warm-up asks for (first_entry); and the channels whose remux failed lately
+ * (Failures).
  */
 #include "live_remux.h"
 
@@ -77,6 +78,29 @@ int main()
                 s_failed++;
             }
         }
+    }
+    {
+        using live_remux::failed_lately;
+        const double end = live_remux::kFailedS;
+        live_remux::Failures f;
+        struct Check { const char *what; bool got, want; };
+        std::vector<Check> checks;
+        checks.push_back({"none failed yet", failed_lately(f, "cn", 0), false});
+        live_remux::failed(f, "cn", 100);
+        checks.push_back({"failed just now", failed_lately(f, "cn", 100), true});
+        checks.push_back({"just before the window ends", failed_lately(f, "cn", 100 + end - 0.01), true});
+        checks.push_back({"when the window ends", failed_lately(f, "cn", 100 + end), false});
+        checks.push_back({"another channel", failed_lately(f, "boom", 101), false});
+        live_remux::failed(f, "cn", 200);   /* again: the window starts over */
+        checks.push_back({"failed again: from the second", failed_lately(f, "cn", 100 + end + 50), true});
+        live_remux::failed(f, "boom", 200 + end);   /* cn's has run out by then */
+        checks.push_back({"an old one is let go", f.at.count("cn") == 0 && f.at.count("boom") == 1, true});
+        checks.push_back({"the new one stays", failed_lately(f, "boom", 200 + end + 1), true});
+        for (const Check &c : checks)
+            if (c.got != c.want) {
+                std::printf("FAIL Failures %s: %d\n", c.what, c.got);
+                s_failed++;
+            }
     }
     if (s_failed)
         return 1;

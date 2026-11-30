@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -300,6 +301,9 @@ struct Extras {
     /* Jelly5-IPTV, JELLY5_LIVEREMUX_V2: a channel played directly, to go over to the
      * server's remux if it keeps reconnecting (Pakk om på serveren: Automatisk) */
     bool remux_auto = false;
+    /* JELLY5_LIVEREMUX_V4: a channel through the server's remux, played directly instead
+     * if the remux does not play (the player's result action "direct") */
+    bool remux_fallback = false;
 };
 
 /* Jelly5-IPTV, JELLY5_LIVEREMUX_V2: the channels that went over to the server's remux
@@ -313,6 +317,32 @@ bool remuxed_before(const std::string &channel_id)
     return s_remuxed.count(channel_id) != 0;
 }
 
+/* Jelly5-IPTV, JELLY5_LIVEREMUX_V4: the channels whose remux did not play lately
+ * (live_remux.h): played directly meanwhile, and no longer in s_remuxed. */
+std::mutex s_failed_lock;
+live_remux::Failures s_failed;
+
+double mono_s()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void remux_failed(const std::string &channel_id)
+{
+    {
+        std::lock_guard<std::mutex> g(s_failed_lock);
+        live_remux::failed(s_failed, channel_id, mono_s());
+    }
+    std::lock_guard<std::mutex> g(s_remuxed_lock);
+    s_remuxed.erase(channel_id);
+}
+
+bool remux_failed_lately(const std::string &channel_id)
+{
+    std::lock_guard<std::mutex> g(s_failed_lock);
+    return live_remux::failed_lately(s_failed, channel_id, mono_s());
+}
+
 /* Jelly5-IPTV, JELLY5_LIVEREMUX_V3: the server's remux of the channel playing, made ready
  * while its direct stream plays on from its buffer (the player asks, through
  * nuvio_player_set_remux_hooks, once reconnects keep splicing it). Made after the stop
@@ -321,7 +351,8 @@ bool remuxed_before(const std::string &channel_id)
  * Shared with the worker that makes it; the play loop takes it or lets it go. */
 struct RemuxPrep {
     std::mutex lock;
-    int state = 0;            /* 0 being made, 1 ready, -1 not made */
+    int state = 0;            /* 0 being made, 1 ready, -1 no second stream of the channel (V4: the
+                               * player goes the old way), -2 not made by the server in time */
     bool abandoned = false;   /* the playback it was for ended without it: the worker closes what it opened */
     jf::Playback pb;
 };
@@ -360,17 +391,38 @@ bool remux_prepare_start()
     }
     const std::string id = now.item_id;
     const int64_t max = (int64_t)settings::get().local.max_mbps * 1000000;
-    const bool started = jelly5::spawn([prep, c, id, max] {
+    const double asked_at = mono_s();
+    const bool started = jelly5::spawn([prep, c, id, max, asked_at] {
+        /* V4: what came of it, in the log (no URLs: they carry the token) */
         jf::Playback pb;
-        bool ok = c->playback_info(id, 0, -1, -2, &pb, max, std::string(), true, std::string(), true) &&
-                  pb.play_method != "DirectPlay" && pb.url.find(".m3u8") != std::string::npos;
-        if (ok)
-            ok = warm_remux(*c, pb.url);
+        int state = 1;
+        bool failed = false;   /* (the remux's own failure: not tried again for a while) */
+        if (!c->playback_info(id, 0, -1, -2, &pb, max, std::string(), true, std::string(), true)) {
+            /* No answer at all: the server or the network is away (the host's :443 cuts),
+             * and the direct stream rides that out by itself. An answer that refuses a
+             * second stream (a tuner that will not share the channel): the old way. */
+            state = c->unreachable_streak() > 0 ? -2 : -1;
+            evo_bt("jelly5: %s for the server's remux: %s",
+                   state == -2 ? "no answer from the server" : "no second stream of the channel",
+                   c->last_error().c_str());
+        } else if (pb.play_method == "DirectPlay" || pb.url.find(".m3u8") == std::string::npos) {
+            state = -2;
+            failed = true;
+            evo_bt("jelly5: the server answered %s, not its remux", pb.play_method.c_str());
+        } else if (!warm_remux(*c, pb.url)) {
+            state = -2;
+            failed = true;
+            evo_bt("jelly5: the server's remux was not ready after %.1f s", mono_s() - asked_at);
+        } else {
+            evo_bt("jelly5: the server's remux is ready after %.1f s", mono_s() - asked_at);
+        }
+        if (failed)
+            remux_failed(id);
         bool drop;
         {
             std::lock_guard<std::mutex> g(prep->lock);
-            drop = prep->abandoned || !ok;
-            prep->state = drop ? -1 : 1;
+            drop = prep->abandoned || state != 1;
+            prep->state = prep->abandoned ? -2 : state;
             if (!drop)
                 prep->pb = pb;
         }
@@ -394,7 +446,7 @@ int remux_prepare_state()
         prep = s_prep;
     }
     if (!prep)
-        return -1;
+        return -2;
     std::lock_guard<std::mutex> g(prep->lock);
     return prep->state;
 }
@@ -455,6 +507,8 @@ std::string request_json(jf::Client &c, const jf::Item &it, const jf::Playback &
         cJSON_AddBoolToObject(o, "live", 1);
         if (ex.remux_auto)
             cJSON_AddBoolToObject(o, "liveRemuxAuto", 1);
+        if (ex.remux_fallback)
+            cJSON_AddBoolToObject(o, "liveRemuxFallback", 1);
         cJSON_AddStringToObject(o, "description", p ? p->overview.c_str() : "");
         if (p && !p->primary_tag.empty())
             cJSON_AddStringToObject(o, "background", c.image_url(p->id, "Primary", p->primary_tag, 1920).c_str());
@@ -1502,6 +1556,7 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
     size_t run_pos = 0;   /* Tilfeldig: where in `order` the run is */
     double still_idle = 0;
     bool remux_now = false;   /* the player gave up on this channel's direct stream (JELLY5_LIVEREMUX_V2) */
+    bool direct_now = false;  /* ...or on its remux, which did not play: directly, this once (V4) */
     jf::Playback prepared;    /* ...and the server's remux it made ready meanwhile (V3) */
     bool have_prepared = false;
     nuvio_player_set_remux_hooks(remux_prepare_start, remux_prepare_state);
@@ -1524,11 +1579,15 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         }
         /* Innstillinger, Direkte-TV: Pakk om på serveren (JELLY5_LIVEREMUX_V1, V2): the channel
          * as the server's HLS, its video copied, instead of the server's raw live stream:
-         * Alltid; Automatisk once it kept reconnecting (now, or earlier while Jelly5 runs) */
+         * Alltid; Automatisk once it kept reconnecting (now, or earlier while Jelly5 runs).
+         * V4: not a channel whose remux did not play lately, nor right after it did not. */
         const int remux_mode = settings::get().local.live_remux_mode;
-        const bool remux = item.type == "TvChannel" &&
-                           (remux_mode == 2 || remux_now || (remux_mode == 1 && remuxed_before(item.id)));
+        const bool channel = item.type == "TvChannel";
+        bool remux = channel && !direct_now &&
+                     (remux_now || ((remux_mode == 2 || (remux_mode == 1 && remuxed_before(item.id))) &&
+                                    !remux_failed_lately(item.id)));
         remux_now = false;
+        direct_now = false;
         const bool ready = have_prepared && remux;   /* (V3: asked while the channel played) */
         if (ready) {
             pb = std::move(prepared);
@@ -1540,8 +1599,18 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         prepared = jf::Playback();
         if (ready)
             evo_bt("jelly5: the server's remux, made ready while the channel played");
-        if (!ready && !client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
-                                            std::string(), item.type == "TvChannel", item.media_source_id, remux)) {
+        bool answered = ready || client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
+                                                      std::string(), channel, item.media_source_id, remux);
+        if (!answered && remux) {   /* V4: the server's remux could not be asked for: the channel directly */
+            evo_bt("jelly5: the server's remux could not be asked for: %s - %s directly", client.last_error().c_str(),
+                   item.name.c_str());
+            remux_failed(item.id);
+            remux = false;
+            pb = jf::Playback();
+            answered = client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
+                                            std::string(), channel, item.media_source_id, false);
+        }
+        if (!answered) {
             *error = client.last_error();
             evo_bt("jelly5: playback info failed: %s", error->c_str());
             return chain > 0 && item.type != "TvChannel";   /* a channel zapped to says it could not open */
@@ -1600,7 +1669,9 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             return true;
         }
         Extras ex;
-        ex.remux_auto = item.type == "TvChannel" && remux_mode == 1 && !remux && pb.play_method == "DirectPlay";
+        ex.remux_auto = channel && remux_mode == 1 && !remux && pb.play_method == "DirectPlay" &&
+                        !remux_failed_lately(item.id);
+        ex.remux_fallback = channel && remux && pb.play_method != "DirectPlay";
         if (pb.live && item.type != "TvChannel")
             pb.live = false;   /* a recording still being made: plays as a title (it may resume, seek and end);
                                 * its stream still closes by LiveStreamId */
@@ -1715,7 +1786,8 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
              * picked in the guide after leaving waits for it too: see the top.) */
             int s0 = 0, e0 = 0;
             std::string to;
-            if (stopped.live && (next_from_result(result, &s0, &e0, &to) || action_from_result(result) == "remux"))
+            if (stopped.live && (next_from_result(result, &s0, &e0, &to) || action_from_result(result) == "remux" ||
+                                 action_from_result(result) == "direct"))
                 report();
             else if (!jelly5::spawn(report))
                 report();   /* no thread: tell the server here, the menus wait a moment */
@@ -1723,13 +1795,26 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         evo_bt("jelly5: playback done at %.1f s: %s", pos, result.c_str());
         remember_tracks(client, item, result);
 
+        /* JELLY5_LIVEREMUX_V4: a remux that played is where the channel starts from now on
+         * with Automatisk (s_remuxed). Not before it played: on 2026-11-29 one that never
+         * opened was asked for again at each play, and failed again. */
+        if (channel && remux && action_from_result(result) != "direct" && state_from_result(result) != "error" &&
+            pos > 0.5) {
+            std::lock_guard<std::mutex> g(s_remuxed_lock);
+            s_remuxed.insert(item.id);
+        }
+        /* V4: the server's remux did not play: the same channel directly, and not through
+         * the remux again for a while (live_remux::kFailedS) */
+        if (channel && action_from_result(result) == "direct") {
+            remux_failed(item.id);
+            evo_bt("jelly5: %s again, directly - the server's remux did not play", item.name.c_str());
+            direct_now = true;
+            item.position_ticks = 0;
+            continue;
+        }
         /* JELLY5_LIVEREMUX_V2: the player gave up on the channel's direct stream (it kept
          * being spliced by reconnects): the same channel, through the server's remux */
-        if (item.type == "TvChannel" && action_from_result(result) == "remux") {
-            {
-                std::lock_guard<std::mutex> g(s_remuxed_lock);
-                s_remuxed.insert(item.id);
-            }
+        if (channel && action_from_result(result) == "remux") {
             evo_bt("jelly5: %s again, through the server's remux", item.name.c_str());
             remux_now = true;
             item.position_ticks = 0;

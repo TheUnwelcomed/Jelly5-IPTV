@@ -157,6 +157,10 @@ struct NuvioRequest {
     /* Jelly5-IPTV, JELLY5_LIVEREMUX_V2: a channel played directly that goes over to the
      * server's remux once it keeps reconnecting (live_remux.h; result action "remux") */
     bool live_remux_auto = false;
+    /* Jelly5-IPTV, JELLY5_LIVEREMUX_V4: this is a channel through the server's remux, and
+     * the app can play it directly instead: a remux that never starts, or breaks off for
+     * good, ends with result action "direct" and no error screen */
+    bool live_remux_fallback = false;
 
     /* A UI string in the viewer's language (Nuvio's translation), else fallback. */
     const char *str(const char *key, const char *fallback) const;

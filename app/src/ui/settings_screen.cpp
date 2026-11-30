@@ -630,7 +630,7 @@ void SettingsScreen::draw(double, float dt)
     std::vector<const char *> notes = {
         T("Lyd, undertekster og autoavspilling lagres på kontoen din på serveren og gjelder i alle appene du bruker med den."),
         T("Oppskalering gjør video med lavere oppløsning enn TV-en skarpere (ikke HDR). AI er laget for animasjon."),
-        T("Pakk om på serveren: Automatisk spiller kanalen direkte og går over til serverens HLS (uten ny koding) når den kobler til på nytt gang på gang. Alltid går rett dit."),   /* Jelly5-IPTV */
+        T("Pakk om på serveren: Automatisk spiller kanalen direkte og går over til serverens HLS (uten ny koding) når den kobler til på nytt gang på gang. Alltid går rett dit. Klarer ikke serveren det, spilles kanalen direkte."),   /* Jelly5-IPTV */
         T("Hopp over sene bilder styrer også de andre direkte-TV-rettelsene: kuttet etter en gjentilkobling, vakten over maskinvaredekoderen og lyden og bufferen ved bufring."),
         T("Språk følger PS5-en, eller velg her."),
         T("Jelly5 er fri programvare (GPL-3.0) og bygger på EVO Player og Nuvio PS5.")};
