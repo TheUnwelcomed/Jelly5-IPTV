@@ -92,6 +92,21 @@
  *     (the catch-up goes on meanwhile); after a cut, not again for
  *     EVO_LATE_SKIP_CUT_QUIET_S, while the decoder's last pictures from before
  *     it come out.
+ *  8. (JELLY5_AVLATE_V8) A picture that has settled a little behind the sound
+ *     is caught up as well. Under EVO_LATE_SKIP_S a lag never began a
+ *     catch-up, and the picture stayed where it had settled: 0.07 to 0.11 s
+ *     behind on Cooking Channel, where it was noticed, and 0.12 to 0.19 s
+ *     for 8 minutes of Nicktoons, until a reconnect (Live TV, 2026-11-30). The
+ *     sound clock's steps make a single reading say little (rule 2), but they
+ *     only ever add to it: the smallest reading of a window is how far behind
+ *     the picture is. When that has been over EVO_LATE_SKIP_SETTLED_S in
+ *     EVO_LATE_SKIP_SETTLED_WINS windows of EVO_LATE_SKIP_SETTLED_WIN_S in a
+ *     row, a catch-up begins without rule 2's hold, and it goes on until a
+ *     reading is under EVO_LATE_SKIP_SETTLED_DONE_S. Rules 3 to 6 hold for it
+ *     as for any other; a break, a jump still to be heard or another catch-up
+ *     starts the windows over. A few hundredths are not worth pictures a
+ *     decoder cannot spare: after a stand-down (rule 3), none begins until a
+ *     catch-up has reached the sound again.
  */
 #pragma once
 
@@ -115,6 +130,10 @@ extern "C" {
 #define EVO_LATE_SKIP_CUT_EARLY_S 0.3   /* ...a keyframe this much before the sound will do */
 #define EVO_LATE_SKIP_CUT_RETRY_S 0.1   /* no keyframe there yet: ask again after this */
 #define EVO_LATE_SKIP_CUT_QUIET_S 5.0   /* after a cut, none for this long */
+#define EVO_LATE_SKIP_SETTLED_S      0.06  /* rule 8: never closer to the sound than this in a window... */
+#define EVO_LATE_SKIP_SETTLED_WIN_S  2.0   /* ...of this long... */
+#define EVO_LATE_SKIP_SETTLED_WINS   2     /* ...this many in a row: settled behind */
+#define EVO_LATE_SKIP_SETTLED_DONE_S 0.02  /* such a catch-up is over under this */
 
 typedef struct {
     double    late_since;   /* when the lag began to read late without a break; < 0: it does not */
@@ -133,6 +152,10 @@ typedef struct {
     long long shift_mark;   /* sound decoded when the shift moved, in samples; < 0: nothing waits to be heard */
     double    shift_at;     /* when it moved */
     double    cut_after;    /* rule 7: no cut before then */
+    double    settle_t0;    /* rule 8: when this window began; < 0: none */
+    double    settle_min;   /* the smallest lag read in it */
+    int       settle_wins;  /* windows in a row with it over EVO_LATE_SKIP_SETTLED_S */
+    int       settle_on;    /* the catch-up going on began by rule 8 */
 } evo_late_skip;
 
 enum {
@@ -155,6 +178,7 @@ typedef struct {
     double worst_s;   /* the largest lag read in it */
     double rate;      /* STOOD_DOWN: how fast the pictures came, 1.0 = as fast as they play */
     double quiet_s;   /* STOOD_DOWN: for how long */
+    int    settled;   /* ENDED: the catch-up began by rule 8 */
 } evo_late_skip_note;
 
 /* A new stream, or a seek. */
@@ -176,6 +200,10 @@ static inline void evo_late_skip_reset(evo_late_skip *s)
     s->shift_mark = -1;
     s->shift_at = 0.0;
     s->cut_after = 0.0;
+    s->settle_t0 = -1.0;
+    s->settle_min = 0.0;
+    s->settle_wins = 0;
+    s->settle_on = 0;
 }
 
 /*
@@ -225,6 +253,34 @@ static inline int evo_late_skip_sound_settled(evo_late_skip *s, long long shift,
     return s->shift_mark < 0;
 }
 
+/* Rule 8: the windows start over. */
+static inline void evo_late_skip_settle_restart_(evo_late_skip *s)
+{
+    s->settle_t0 = -1.0;
+    s->settle_wins = 0;
+}
+
+/* Rule 8: one reading into the window, outside a catch-up. */
+static inline void evo_late_skip_settle_read_(evo_late_skip *s, double behind_s, int sound_settled, double now_s)
+{
+    if (!sound_settled || s->on) {
+        evo_late_skip_settle_restart_(s);
+        return;
+    }
+    if (s->settle_t0 < 0.0) {
+        s->settle_t0 = now_s;
+        s->settle_min = behind_s;
+        return;
+    }
+    if (behind_s < s->settle_min)
+        s->settle_min = behind_s;
+    if (now_s - s->settle_t0 >= EVO_LATE_SKIP_SETTLED_WIN_S) {
+        s->settle_wins = s->settle_min > EVO_LATE_SKIP_SETTLED_S ? s->settle_wins + 1 : 0;
+        s->settle_t0 = now_s;
+        s->settle_min = behind_s;
+    }
+}
+
 /* The catch-up that is going on ends; the picture in hand is shown. */
 static inline void evo_late_skip_end_(evo_late_skip *s, int why, evo_late_skip_note *note)
 {
@@ -233,12 +289,15 @@ static inline void evo_late_skip_end_(evo_late_skip *s, int why, evo_late_skip_n
         note->why = why;
         note->skipped = s->skipped;
         note->worst_s = s->worst;
+        note->settled = s->settle_on;
         if (why == EVO_LATE_END_CAUGHT_UP)
             s->quiet_s = EVO_LATE_SKIP_QUIET_S;
+        evo_late_skip_settle_restart_(s);
     }
     if (s->streak)
         note->reanchor = 1;
     s->on = 0;
+    s->settle_on = 0;
     s->streak = 0;
 }
 
@@ -255,8 +314,10 @@ static inline int evo_late_skip_step(evo_late_skip *s, double behind_s, int64_t 
                                      evo_late_skip_note *note)
 {
     /* rule 1: late from EVO_LATE_SKIP_S; once a catch-up has begun, until it is
-     * under EVO_LATE_SKIP_DONE_S */
-    const int late = sound_settled && behind_s > (s->on ? EVO_LATE_SKIP_DONE_S : EVO_LATE_SKIP_S);
+     * under EVO_LATE_SKIP_DONE_S (rule 8's, EVO_LATE_SKIP_SETTLED_DONE_S) */
+    int late = sound_settled &&
+               behind_s > (s->on ? (s->settle_on ? EVO_LATE_SKIP_SETTLED_DONE_S : EVO_LATE_SKIP_DONE_S)
+                                 : EVO_LATE_SKIP_S);
 
     note->reanchor = 0;
     note->what = EVO_LATE_NOTE_NONE;
@@ -265,13 +326,22 @@ static inline int evo_late_skip_step(evo_late_skip *s, double behind_s, int64_t 
     note->worst_s = 0.0;
     note->rate = 0.0;
     note->quiet_s = 0.0;
+    note->settled = 0;
 
     /* rule 4: after a break, start from nothing (a stand-down stays) */
     if (s->last_step >= 0.0 && now_s - s->last_step > EVO_LATE_SKIP_HOLD_S) {
         evo_late_skip_end_(s, EVO_LATE_END_BREAK, note);
         s->late_since = -1.0;
+        evo_late_skip_settle_restart_(s);
     }
     s->last_step = now_s;
+
+    /* rule 8: settled behind, by the windows so far, and this picture with them */
+    evo_late_skip_settle_read_(s, behind_s, sound_settled, now_s);
+    const int settle_due = !s->on && sound_settled && s->settle_wins >= EVO_LATE_SKIP_SETTLED_WINS &&
+                           behind_s > EVO_LATE_SKIP_SETTLED_S && s->quiet_s <= EVO_LATE_SKIP_QUIET_S;
+    if (settle_due)
+        late = 1;
 
     if (!late) {
         s->late_since = -1.0;
@@ -285,9 +355,10 @@ static inline int evo_late_skip_step(evo_late_skip *s, double behind_s, int64_t 
     if (!s->on) {
         if (now_s < s->quiet_until)                           /* rule 3: standing down */
             return 0;
-        if (now_s - s->late_since < EVO_LATE_SKIP_HOLD_S)     /* rule 2: not for long enough */
+        if (!settle_due && now_s - s->late_since < EVO_LATE_SKIP_HOLD_S)   /* rule 2: not for long enough */
             return 0;
         s->on = 1;
+        s->settle_on = settle_due;
         s->t0 = now_s;
         s->pts0 = pts_us;
         s->pics = 0;
@@ -321,6 +392,8 @@ static inline int evo_late_skip_step(evo_late_skip *s, double behind_s, int64_t 
                 if (s->quiet_s > EVO_LATE_SKIP_QUIET_MAX_S)
                     s->quiet_s = EVO_LATE_SKIP_QUIET_MAX_S;
                 s->on = 0;
+                s->settle_on = 0;
+                evo_late_skip_settle_restart_(s);
                 s->streak = 0;
                 return 0;
             }

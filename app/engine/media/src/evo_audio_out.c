@@ -254,6 +254,48 @@ static const evo_pcm_t *next_output_block(double *media)
     return out;
 }
 
+/*
+ * JELLY5_AVSTART_V1: where the sound starts against the picture. The two clocks
+ * the gate compares start from nothing together: the picture's at the first
+ * picture, the sound's at its first sample. Nothing compared the timestamps of
+ * those two. After a seek both start at the target (the discard windows); a
+ * live channel is joined wherever its stream happens to be, and the first
+ * sound can be from another moment than the first picture, which can only come
+ * from the next keyframe (Cooking Channel, 2026-11-30: some 50 pictures were
+ * refused before the first one). That difference stayed for the whole play,
+ * and the lag the gate reads does not contain it. On
+ * a live channel (where the late-picture skip acts) the sound clock starts at
+ * it instead: the gate holds a picture that is early by the sound, the skip
+ * catches up one that is late. Within 1.5 s; past that, a timestamp origin
+ * this does not understand, left as it is. Samples at 48 kHz, added to the
+ * clock with audio_clock_shift; not in it, which is rule 5's jump in the
+ * sound's timestamps (evo_late_skip.h) and this is not one: it holds from
+ * the first sample heard.
+ */
+static long long s_av_start_shift = 0;
+static int s_av_start_done = 0;
+
+static void av_start_align(void)
+{
+    if (s_av_start_done || first_audio_pts_seconds < 0.0 || first_video_pts_seconds < 0.0)
+        return;
+    s_av_start_done = 1;
+    const double gap = first_audio_pts_seconds - first_video_pts_seconds;   /* > 0: the sound is ahead, the picture behind */
+    const int live = !evo_pb_late_skip_off();
+    const int align = live && fabs(gap) >= 0.02 && fabs(gap) <= 1.5;
+    s_av_start_shift = align ? (long long)llround(gap * 48000.0) : 0;
+    if (align)
+        evo_bt("nuvio: live: the first sound is %.2f s %s in the stream than the first picture (sound %.3f s, "
+               "picture %.3f s) - the sound clock starts there", fabs(gap), gap > 0.0 ? "later" : "earlier",
+               first_audio_pts_seconds, first_video_pts_seconds);
+#ifdef JELLY5_AVDIAG
+    else if (live)
+        evo_bt("nuvio: live: the first sound is %.3f s %s in the stream than the first picture (sound %.3f s, "
+               "picture %.3f s) - left as it is", fabs(gap), gap > 0.0 ? "later" : "earlier",
+               first_audio_pts_seconds, first_video_pts_seconds);
+#endif
+}
+
 void *audio_output_thread(void *arg) {
     static evo_pcm_t silence[AUDIO_BLOCK_SAMPLES * EVO_AUDIO_MAX_CH];
     static int16_t s16_block[AUDIO_BLOCK_SAMPLES * EVO_AUDIO_MAX_CH];
@@ -265,7 +307,14 @@ void *audio_output_thread(void *arg) {
      */
     double video_rel_at_wait = -1.0;
     int    video_stuck_iters = 0;
+    s_av_start_done = 0;   /* JELLY5_AVSTART_V1 */
+    s_av_start_shift = 0;
     while (audio_thread_running) {
+        /* JELLY5_AVSTART_V1: an open or a seek puts the picture's anchor back */
+        if (first_video_pts_seconds < 0.0 && s_av_start_done) {
+            s_av_start_done = 0;
+            s_av_start_shift = 0;
+        }
         /*
          * Hold output while a seek is still discarding video.
          *
@@ -323,6 +372,8 @@ void *audio_output_thread(void *arg) {
                     usleep(2000);
                 continue;
             }
+            if (video_stream_index >= 0)
+                av_start_align();   /* JELLY5_AVSTART_V1, before the first block */
 
             /*
              * Hold audio back when it gets more than half a second ahead of
@@ -374,7 +425,7 @@ void *audio_output_thread(void *arg) {
                 if (grain) {
                     sceAudioOutOutput(audio_handle, grain);
                     audio_samples_played += jelly5_bs_media_samples();
-                    audio_clock_seconds = (double)(audio_samples_played + audio_clock_shift) / 48000.0;
+                    audio_clock_seconds = (double)(audio_samples_played + audio_clock_shift + s_av_start_shift) / 48000.0;
                 } else {
                     sceAudioOutOutput(audio_handle, jelly5_bs_silence());
                 }
@@ -422,7 +473,7 @@ void *audio_output_thread(void *arg) {
                     frac = adv - (double)whole;
                     audio_samples_played += whole;
                 }
-                audio_clock_seconds = (double)(audio_samples_played + audio_clock_shift) / 48000.0;
+                audio_clock_seconds = (double)(audio_samples_played + audio_clock_shift + s_av_start_shift) / 48000.0;
             } else {
                 /*
                  * Soft underrun: silence without advancing media clock.

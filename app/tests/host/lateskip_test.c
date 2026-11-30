@@ -130,9 +130,11 @@ static void test_a_catch_up_goes_on_to_the_finish(void)
     char pat[64];
     evo_late_skip_note note;
 
-    /* Under the threshold and over the finish: never late enough to begin */
+    /* Under the threshold and over the finish: not late enough to begin, for
+     * less than rule 8's windows */
     hand_init(&h, 50.0);
-    shown_for(&h, 0.10, 5.0, "between the finish and the threshold");
+    shown_for(&h, 0.10, EVO_LATE_SKIP_SETTLED_WIN_S * EVO_LATE_SKIP_SETTLED_WINS - 0.5,
+              "between the finish and the threshold");
 
     /* ...but a catch-up that has begun goes on there, in runs of two */
     shown_for(&h, 0.43, EVO_LATE_SKIP_HOLD_S - 0.02, "inside the hold");
@@ -147,8 +149,83 @@ static void test_a_catch_up_goes_on_to_the_finish(void)
     CHECK(note.what == EVO_LATE_NOTE_ENDED && note.why == EVO_LATE_END_CAUGHT_UP && note.reanchor &&
               note.skipped == 8,
           "note %d why %d reanchor %d, %d skipped", note.what, note.why, note.reanchor, note.skipped);
-    /* after it, the threshold again */
-    shown_for(&h, 0.10, 5.0, "after the catch-up, between the finish and the threshold");
+    /* after it, the threshold again (rule 8's windows start over) */
+    shown_for(&h, 0.10, EVO_LATE_SKIP_SETTLED_WIN_S * EVO_LATE_SKIP_SETTLED_WINS - 0.5,
+              "after the catch-up, between the finish and the threshold");
+}
+
+/* Pictures `lag` behind, one every `wall` seconds, until one is skipped (or
+ * `max` pictures): how many were shown before it; -1 when none was skipped. */
+static int shown_until_skip(hand *h, double lag, double wall, int max)
+{
+    for (int n = 0; n < max; n++) {
+        evo_late_skip_note note;
+        if (hand_step(h, lag, wall, &note))
+            return n;
+    }
+    return -1;
+}
+
+static void test_settled_behind_is_caught_up(void)
+{
+    hand h;
+    char pat[64];
+    evo_late_skip_note note;
+    const double windows = EVO_LATE_SKIP_SETTLED_WIN_S * EVO_LATE_SKIP_SETTLED_WINS;
+
+    /* Rule 8: 0.09 s behind, under the threshold, steadily: shown through the
+     * windows, then caught up without rule 2's hold, in runs of two... */
+    hand_init(&h, 20.0);
+    shown_for(&h, 0.09, windows - 0.1, "settling");
+    const int shown = shown_until_skip(&h, 0.09, F25, 10);
+    CHECK(shown >= 0 && shown <= 4, "the windows over: %d shown before the first skip", shown);
+    note = until_note(&h, 0.09, F25, 5, pat);
+    CHECK(note.what == -1 && !strcmp(pat, "srssr"), "settled: pattern %s, note %d", pat, note.what);
+    /* ...on over rule 1's finish, to its own */
+    note = until_note(&h, EVO_LATE_SKIP_DONE_S - 0.005, F25, 2, pat);
+    CHECK(note.what == -1 && !strcmp(pat, "ss"), "under rule 1's finish: pattern %s, note %d", pat, note.what);
+    CHECK(!hand_step(&h, EVO_LATE_SKIP_SETTLED_DONE_S - 0.005, F25, &note), "under the finish, but skipped");
+    CHECK(note.what == EVO_LATE_NOTE_ENDED && note.why == EVO_LATE_END_CAUGHT_UP && note.settled &&
+              note.reanchor && note.skipped == 6,
+          "note %d why %d settled %d reanchor %d, %d skipped", note.what, note.why, note.settled, note.reanchor,
+          note.skipped);
+    /* in step after it: nothing more */
+    shown_for(&h, 0.01, 30.0, "in step after the catch-up");
+    /* a rule 1 catch-up is not rule 8's */
+    shown_for(&h, 0.43, EVO_LATE_SKIP_HOLD_S - 0.02, "inside the hold");
+    note = until_note(&h, 0.43, 0.005, 3, pat);
+    CHECK(!strcmp(pat, "ssr"), "rule 1: pattern %s", pat);
+    CHECK(!hand_step(&h, 0.03, 0.005, &note), "in step, but skipped");
+    CHECK(note.what == EVO_LATE_NOTE_ENDED && !note.settled, "rule 1: note %d settled %d", note.what, note.settled);
+
+    /* Not settled: just over EVO_LATE_SKIP_SETTLED_S, or a reading in each
+     * window at it (the sound clock's steps add to the lag, never take from
+     * it), for a minute */
+    hand_init(&h, 20.0);
+    shown_for(&h, EVO_LATE_SKIP_SETTLED_S - 0.005, 60.0, "steadily just under the line");
+    hand_init(&h, 20.0);
+    for (int pic = 0; pic < 60 * 60; pic++) {
+        CHECK(!hand_step(&h, (pic % 12) == 0 ? EVO_LATE_SKIP_SETTLED_S - 0.01 : 0.14, 1.0 / 60.0, &note),
+              "one reading in step every 12, but skipped picture %d", pic);
+    }
+
+    /* A jump still to be heard, a break, a stand-down: the windows start over */
+    hand_init(&h, 20.0);
+    shown_for(&h, 0.09, windows - 0.5, "settling");
+    h.settled = 0;
+    shown_for(&h, 0.09, 1.0, "a jump to be heard");
+    h.settled = 1;
+    shown_for(&h, 0.09, windows - 0.1, "after it, the windows again");
+    hand_init(&h, 20.0);
+    shown_for(&h, 0.09, windows - 0.5, "settling");
+    h.now += 1.0;   /* a stall */
+    shown_for(&h, 0.09, windows - 0.1, "after a break, the windows again");
+
+    hand_init(&h, 20.0);
+    shown_for(&h, 0.5, EVO_LATE_SKIP_HOLD_S - 0.02, "inside the hold");
+    note = until_note(&h, 0.5, 0.05, 40, pat);   /* 0.05 s a picture: too slow, rule 3 */
+    CHECK(note.what == EVO_LATE_NOTE_STOOD_DOWN, "slow pictures: note %d", note.what);
+    shown_for(&h, 0.09, 20.0, "after a stand-down, settled behind");
 }
 
 /* Rule 7: one picture every 16.7 ms, `lag` behind; is a cut due after its step? */
@@ -594,6 +671,53 @@ static void test_model_live_tv(void)
     CHECK(on.skipped == 0, "stepped clock, in step: %ld skipped", on.skipped);
 }
 
+static void test_model_settled_behind(void)
+{
+    /* Rule 8 in the player: 0.07 to 0.14 s behind, under rule 1's threshold,
+     * at 25 and 60 fps, the sound clock smooth or in AAC's 43 ms blocks.
+     * Without it the lag stays. With it, one catch-up, begun after the
+     * windows, takes it under the finish (plus a picture). The gate reads a
+     * picture as it leaves the decoder, up to a picture time before it is
+     * shown (as with rule 1): a lag that reads under EVO_LATE_SKIP_SETTLED_S
+     * that way is left, one clearly over it is caught up. */
+    static const double fps[] = { 25.0, 59.94 };
+    static const double step[] = { 0.0, 2048.0 / 48000.0 };
+    const double windows = EVO_LATE_SKIP_SETTLED_WIN_S * EVO_LATE_SKIP_SETTLED_WINS;
+    int caught = 0;
+    for (unsigned a = 0; a < 2; a++)
+        for (unsigned c = 0; c < 2; c++)
+            for (int cs = 7; cs <= 14; cs++) {
+                model_in in = { .fps = fps[a], .decode_rate = 8.0, .lag0 = cs / 100.0 + 0.0031,
+                                .sound_step = step[c], .speed = 1.0, .stamps = 1, .seconds = 30.0 };
+                const model_out off = model(&in);
+                in.skip_on = 1;
+                const model_out on = model(&in);
+                const double reads = in.lag0 - 1.0 / fps[a];
+                CHECK(fabs(off.lag_end - in.lag0) < 0.03, "%g fps, steps of %.3f s, %.2f s behind: without the "
+                      "skip it ends at %+.3f s", fps[a], step[c], in.lag0, off.lag_end);
+                if (reads > EVO_LATE_SKIP_SETTLED_S + 0.005) {
+                    caught++;
+                    CHECK(on.ended == 1 && on.stood_down == 0 && on.first_skip_at >= windows &&
+                              on.first_skip_at < windows + EVO_LATE_SKIP_SETTLED_WIN_S + 0.2 &&
+                              on.lag_end < EVO_LATE_SKIP_SETTLED_DONE_S + 1.0 / fps[a] &&
+                              on.lag_end > -step[c] - 0.03 && on.longest_run <= EVO_LATE_SKIP_MAX,
+                          "%g fps, steps of %.3f s, %.2f s behind: %d catch-ups, %d stand-downs, first skip at "
+                          "%.2f s, runs of %d, ends %+.3f s", fps[a], step[c], in.lag0, on.ended, on.stood_down,
+                          on.first_skip_at, on.longest_run, on.lag_end);
+                } else if (in.lag0 < EVO_LATE_SKIP_SETTLED_S) {
+                    CHECK(on.skipped == 0, "%.2f s behind: %ld skipped", in.lag0, on.skipped);
+                }
+            }
+    CHECK(caught >= 20, "%d of 32 cases caught up", caught);
+    /* In step, with the sound clock in AAC's blocks or HE-AAC's larger steps: nothing */
+    for (unsigned c = 0; c < 2; c++) {
+        const model_in in = { .fps = 59.94, .decode_rate = 8.0, .lag0 = 0.0, .sound_step = c ? 0.2 : 2048.0 / 48000.0,
+                              .speed = 1.0, .stamps = 1, .skip_on = 1, .seconds = 120.0 };
+        const model_out o = model(&in);
+        CHECK(o.skipped == 0, "in step, steps of %.3f s: %ld skipped", in.sound_step, o.skipped);
+    }
+}
+
 static void test_model_the_gain_is_kept(void)
 {
     /* Lags from 0.16 to 1.2 s, the usual picture rates, decoders from 2x to
@@ -724,6 +848,7 @@ int main(void)
 {
     test_hold_then_runs_of_two();
     test_a_catch_up_goes_on_to_the_finish();
+    test_settled_behind_is_caught_up();
     test_seconds_behind_cut_to_the_keyframe();
     test_a_lag_that_comes_and_goes_never_skips();
     test_slow_pictures_stand_down_and_back_off();
@@ -731,6 +856,7 @@ int main(void)
     test_speed_and_timestamps();
     test_sound_clock_not_settled();
     test_model_live_tv();
+    test_model_settled_behind();
     test_model_the_gain_is_kept();
     test_model_timestamp_jump();
     test_model_decoder_that_cannot_keep_up();

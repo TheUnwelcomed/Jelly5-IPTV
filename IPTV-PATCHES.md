@@ -14,6 +14,8 @@ message:
 | JELLY5_SPLICE_V1 | after FFmpeg's http layer reconnects, a live stream starts over in the middle of a group of pictures; from there the decoder gets nothing until a whole keyframe (at most 3 s), so it neither makes damaged pictures of them nor, as the hardware decoder did three times, refuses everything after |
 | JELLY5_LIVEREMUX_V3 | *Automatisk*'s handoff: the channel plays on from its buffer while the server's remux is made ready (PlaybackInfo, then its master and variant playlists, which start the server's job and answer once its first segment is there), and goes over once it is (V4: only then). It went through 8.8 s of the tuning screen and lost the 23 s buffered (2026-11-29, Cartoon Network). A remux made ready and not used is closed |
 | JELLY5_AVLATE_V7 | a rebuffer holds the sound with the picture, as the HDMI bitstream path already did: the decoded sound played on for up to 0.5 s while the picture stood, so the picture came back 0.37-0.50 s behind and was raced there (2026-11-29: 0.09 s behind as one began, 0.46 s after it) |
+| JELLY5_AVLATE_V8 | a picture that has settled a little behind the sound is caught up too (rule 8 in `evo_late_skip.h`): when the smallest lag of each 2-s window has been over 0.06 s for two windows in a row, one catch-up takes it under 0.02 s. Under 0.15 s nothing began one, and the picture stayed where it settled: 0.07 to 0.11 s behind on Cooking Channel, where it was noticed, and 0.12 to 0.19 s for 8 minutes of Nicktoons until a reconnect (2026-11-30). After a stand-down none begins until a catch-up has reached the sound again |
+| JELLY5_AVSTART_V1 | on a live channel the sound clock starts where the sound starts against the picture. Both clocks started from nothing together, and nothing compared the first sound's timestamp with the first picture's: after a seek both start at the target, but a live channel is joined wherever its stream is, and the first picture can only come from the next keyframe (Cooking Channel, 2026-11-30: some 50 pictures refused before the first). That difference stayed for the whole play, and the lag the gate reads did not contain it. Within 1.5 s; the gate then holds a picture that is early by the sound, and the skip catches up one that is late |
 | JELLY5_LIVECUSHION_V1 | a live channel played directly refills 2 s at its first rebuffer, 3 s at the next within 120 s, then 4 s (it was 2 s each time: on a feed that comes in bursts, eight rebuffers in 190 s); a playlist keeps 3 s, the open keeps 2 s |
 | JELLY5_LIVECUSHION_V2 | and on, while the rebuffers go on: a channel played directly to 6 s, then 8 s; a playlist (the server's remux or transcode) 3, 4, 6, then 8 s; each refill may wait twice its cushion. On 2026-11-29 Cartoon Network's feed came at about 0.6x real time all evening, and all three ways starved every 10-20 s on 3-4 s refills: on a feed that slow the wait is the same in total, and twice the cushion is half as many stops. The engine ends a refill early when a queue is full |
 | JELLY5_LIVECUSHION_V3 | a live refill that began in a pause of the feed gives itself its whole time again, once, when packets come back after a gap of 2 s or more. It let the player go at the first packet back with nothing held (`deadline packets=0 held_ms=0`), so the picture moved for a moment and the player stopped again: a second rebuffer for the same pause. On 2026-11-29 (Cartoon Network HD, its feed pausing for 8 to 17 s) nine refills ended so, played directly, through the server's remux and transcoded |
@@ -27,7 +29,7 @@ message:
 | JELLY5_LIVEREMUX_V4 | a remux that does not play goes back to direct play. One that never opens, shows no picture in 30 s or breaks off for good ends without the error screen: the channel plays directly, and its remux is not tried again for five minutes. *Automatisk* goes over only once the remux is ready, not when the buffer runs low, and stays direct when the server cannot make it. A channel starts on the remux next time only after its remux has played. On 2026-11-29 (Cartoon Network) the switch came with 0.5 s buffered, the remux did not open in 20 s, twice, and the channel stayed on it for the session. The memory is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 | JELLY5_LIVEREMUX_V5 | *Automatisk* remembers only the channels it moved to the server's remux itself. On 2026-11-29 Cartoon Network had played through the remux under *Alltid*, and then started there under *Automatisk* too, as if it had kept reconnecting, and stalled there every half minute. The rule is `live_remux::starts_on_remux` and `remembers`, tested by `app/tests/host/remuxauto.sh` |
 
-V5, V6, V7, SPLICE_V1, HWWATCH_V2 and V3, LIVECUSHION_V1 to V3 and LIVETIMEOUT_V2 act only where the late-picture skip does: live TV,
+V5 to V8, AVSTART_V1, SPLICE_V1, HWWATCH_V2 and V3, LIVECUSHION_V1 to V3 and LIVETIMEOUT_V2 act only where the late-picture skip does: live TV,
 as Settings, Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
 (JELLY5_LIVETIMEOUT_V1, reconnecting a live channel after 3 s of silence instead of 5, was taken out
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
@@ -98,6 +100,13 @@ What to read in the log:
   `on the software decoder from the start` (V3).
 - `picture 0.40 s behind the sound, but pictures come at 0.8x - 8 frame(s) skipped, no skipping for 5 s`:
   a stand-down.
+- `picture had settled up to 0.11 s behind the sound - 4 frame(s) skipped to catch up (now -0.01 s)`:
+  a picture that stayed a little behind, caught up after about 4 s (V8); at most one in a while, never
+  a string of them.
+- `live: the first sound is 0.31 s earlier in the stream than the first picture (sound ..., picture ...)
+  - the sound clock starts there`: at each open of a channel, how far apart the two started (AVSTART_V1).
+  *earlier*: the picture holds that long at about 0.75 s into the channel, once. *later*: the picture
+  starts that far behind, caught up as any other lag over about 0.06 s. Under 0.02 s it is `left as it is` (a diagnostic build only).
 - In the line every 5 s: `av=`, the picture minus the sound as the player reads them (negative: the
   picture is behind), and `lateskip=`, the pictures skipped so far (`lateskip=0(off)` while Settings
   has the skip off).
@@ -156,6 +165,11 @@ What to read in the log:
    `Will reconnect at` while it plays, and the rebuffers thin out as `buf=` grows after each pause (the
    player falls back behind the live point by the longest pause). Then *Hopp over sene bilder* to
    *Av*: no `P8_01c3_RW_TIMEOUT` line, and the reconnects of before.
+8. **Lip sync on a channel with faces** (AVSTART_V1, AVLATE_V8): Cooking Channel or a news channel, open
+   it five times, a minute each. Pass: the mouths match the words each time; each open logs `live: the
+   first sound is ...`, and within the first 10 s one or two catch-up lines at most; `av=` in the 5-s lines
+   reads within about 0.05 s of 0 from then on. Then *Hopp over sene bilder* to *Av* for one open: no
+   `the first sound is` line, and `av=` where it settles, as before.
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
 

@@ -829,7 +829,10 @@ int decode_next_video_frame(void)
                     if (note.reanchor && g_pp_pb.active && g_pp_pb.clock.started &&
                         pf.pts_us != INT64_MIN && !pp_clock_is_paused(&g_pp_pb.clock))
                         pp_clock_reanchor(&g_pp_pb.clock, pf.pts_us);
-                    if (note.what == EVO_LATE_NOTE_ENDED)
+                    if (note.what == EVO_LATE_NOTE_ENDED && note.settled)   /* rule 8 (JELLY5_AVLATE_V8) */
+                        evo_bt("nuvio: picture had settled up to %.2f s behind the sound - %d frame(s) skipped to "
+                               "catch up (now %+.2f s)%s", note.worst_s, note.skipped, -behind, why_said[note.why]);
+                    else if (note.what == EVO_LATE_NOTE_ENDED)
                         evo_bt("nuvio: picture was %.2f s behind the sound - %d frame(s) skipped to catch up (now %+.2f s)%s",
                                note.worst_s, note.skipped, -behind, why_said[note.why]);
                     else if (note.what == EVO_LATE_NOTE_STOOD_DOWN)
