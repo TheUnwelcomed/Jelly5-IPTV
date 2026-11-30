@@ -435,6 +435,7 @@ struct Session {
     int wd_consumed = 0;
     long long wd_keys = 0;            /* keyframes handed over when the watch began */
     long long wd_keys_refused = 0;    /* ...and refused (JELLY5_HWWATCH_V2) */
+    unsigned tallest = 0;             /* JELLY5_HWWATCH_V3: the tallest picture this play showed */
     long long splices_seen = 0;       /* JELLY5_LIVEREMUX_V2: evo_demux_splices() last read */
     live_remux::Watch remux_watch;    /* ...and this playback's splices */
     double remux_warm_since = 0;      /* JELLY5_LIVEREMUX_V3: the server's remux being made ready */
@@ -1203,6 +1204,10 @@ static void reopen_software(Session &s, const char *why)
     const double at = s.started ? s_pb->getPositionSeconds() : s.req.start_position;
     evo_bt("nuvio: hardware decoder %s - reopening at %.1f s on the software decoder", why, at);
     g_vdec_force_ffmpeg = 1;
+    /* JELLY5_HWWATCH_V3: the app starts the channel there next time (not a picture taller than
+     * 1080p: the software decoder is not known to keep up with one) */
+    if (s.req.live && !evo_pb_late_skip_off() && s.tallest <= 1088)
+        s.res.software_decoder = true;
     reopen_at(s, at);
 }
 
@@ -1379,6 +1384,22 @@ extern "C" void nuvio_player_run(const char *json)
     evo_pb_set_av_offset(settings::get().local.audio_delay_ms / 1000.0);   /* Innstillinger: Lydforsinkelse */
     evo_pb_set_late_skip(settings::get().local.late_skip_mode);   /* Innstillinger: Hopp over sene bilder (diagnostic builds) */
     evo_pb_reset_late_skips();   /* JELLY5_AVLATE_V5: the log's lateskip= is this stream's */
+    /*
+     * JELLY5_HWWATCH_V3: a channel whose hardware decoder gave up on it earlier while Jelly5
+     * runs starts on the software decoder. On 2026-11-29 Cartoon Network HD switched between
+     * 768x432 and 1920x1080 as it aired. In five of its eight plays the hardware decoder
+     * refused keyframes as the feed came back from a pause, and the watch (V2) reopened the
+     * channel on the software decoder: 3 to 11 s more without a picture, joining the channel
+     * again where it aired. Two of those five were the channel's next plays, which met it
+     * again within 10 s of playing. A phone or a browser decodes such a switch and plays on;
+     * the software decoder does too, and kept up with the channel's 1080p60 (about 3 ms a
+     * picture, 2 late in 85 s). Live TV only, with the late-picture skip (its Settings
+     * switch), and not after a picture taller than 1080p.
+     */
+    if (s.req.live_software && !evo_pb_late_skip_off()) {
+        g_vdec_force_ffmpeg = 1;
+        evo_bt("nuvio: live: the hardware decoder gave up on this channel before - on the software decoder from the start");
+    }
     /* Innstillinger: Oppskalering. The runtime uses it only for an SDR picture smaller than
      * the one on the TV, and steps down by itself when the GPU runs out of time. */
     evo_agc_upscale_set_mode(settings::get().local.upscale);
@@ -1764,6 +1785,8 @@ extern "C" void nuvio_player_run(const char *json)
         int64_t pts = s.last_pts;
         if (engine_ready && !s.failed) {
             have = !headless && pp_playback_get_video_frame(&g_pp_pb, &f) && f.ready;
+            if (have && f.disp_h > s.tallest)
+                s.tallest = f.disp_h;
             pts = g_pp_pb.display_pts_us;
             new_frame = have && (pts != s.last_pts || g_pp_pb.seek_discarding);
             if (have && !s.started) {

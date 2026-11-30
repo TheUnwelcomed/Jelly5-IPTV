@@ -307,6 +307,9 @@ struct Extras {
     /* JELLY5_LIVERETRY_V1: a channel's first try: an open that fails at once is asked for
      * again (the player's result action "retry") */
     bool live_retry = false;
+    /* JELLY5_HWWATCH_V3: a channel whose hardware decoder gave up on it earlier: it starts
+     * on the software decoder */
+    bool live_software = false;
 };
 
 /* Jelly5-IPTV, JELLY5_LIVEREMUX_V2: the channels that went over to the server's remux
@@ -319,6 +322,18 @@ bool remuxed_before(const std::string &channel_id)
 {
     std::lock_guard<std::mutex> g(s_remuxed_lock);
     return s_remuxed.count(channel_id) != 0;
+}
+
+/* Jelly5-IPTV, JELLY5_HWWATCH_V3: the channels whose hardware decoder gave up on them
+ * while Jelly5 runs (a picture that changes size as it airs): they start on the software
+ * decoder. */
+std::mutex s_soft_lock;
+std::set<std::string> s_soft_decoded;
+
+bool soft_decoded_before(const std::string &channel_id)
+{
+    std::lock_guard<std::mutex> g(s_soft_lock);
+    return s_soft_decoded.count(channel_id) != 0;
 }
 
 /* Jelly5-IPTV, JELLY5_LIVEREMUX_V4: the channels whose remux did not play lately
@@ -515,6 +530,8 @@ std::string request_json(jf::Client &c, const jf::Item &it, const jf::Playback &
             cJSON_AddBoolToObject(o, "liveRemuxFallback", 1);
         if (ex.live_retry)
             cJSON_AddBoolToObject(o, "liveRetry", 1);
+        if (ex.live_software)
+            cJSON_AddBoolToObject(o, "liveSoftwareDecoder", 1);
         cJSON_AddStringToObject(o, "description", p ? p->overview.c_str() : "");
         if (p && !p->primary_tag.empty())
             cJSON_AddStringToObject(o, "background", c.image_url(p->id, "Primary", p->primary_tag, 1920).c_str());
@@ -1404,6 +1421,15 @@ std::string state_from_result(const std::string &result)
     return out;
 }
 
+/* JELLY5_HWWATCH_V3: the player reopened the channel on the software decoder. */
+bool software_from_result(const std::string &result)
+{
+    cJSON *j = cJSON_Parse(result.c_str());
+    const bool out = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "softwareDecoder"));
+    cJSON_Delete(j);
+    return out;
+}
+
 /* The player's action: "next" (a skip), "episode" (a pick or Previous), or "". */
 std::string action_from_result(const std::string &result)
 {
@@ -1684,6 +1710,7 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
                         !remux_failed_lately(item.id);
         ex.remux_fallback = channel && remux && pb.play_method != "DirectPlay";
         ex.live_retry = channel && !ex.remux_fallback && !second_try;
+        ex.live_software = channel && soft_decoded_before(item.id);
         if (pb.live && item.type != "TvChannel")
             pb.live = false;   /* a recording still being made: plays as a title (it may resume, seek and end);
                                 * its stream still closes by LiveStreamId */
@@ -1815,6 +1842,14 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             state_from_result(result) != "error" && pos > 0.5) {
             std::lock_guard<std::mutex> g(s_remuxed_lock);
             s_remuxed.insert(item.id);
+        }
+        /* JELLY5_HWWATCH_V3: the player went over to the software decoder on this channel:
+         * it starts there from now on, for as long as Jelly5 runs */
+        if (channel && software_from_result(result)) {
+            std::lock_guard<std::mutex> g(s_soft_lock);
+            if (s_soft_decoded.insert(item.id).second)
+                evo_bt("jelly5: %s starts on the software decoder from now on - the hardware decoder gave up on it",
+                       item.name.c_str());
         }
         /* JELLY5_LIVERETRY_V1: the channel did not open at once: asked for again, once */
         if (channel && action_from_result(result) == "retry") {

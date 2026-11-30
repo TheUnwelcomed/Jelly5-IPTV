@@ -165,6 +165,9 @@ struct NuvioRequest {
      * (within 5 s) ends with result action "retry" and no error screen, and the app asks
      * the server for the channel once more */
     bool live_retry = false;
+    /* Jelly5-IPTV, JELLY5_HWWATCH_V3: a channel whose hardware decoder gave up on it earlier
+     * while Jelly5 runs: it starts on the software decoder (the request's liveSoftwareDecoder) */
+    bool live_software = false;
 
     /* A UI string in the viewer's language (Nuvio's translation), else fallback. */
     const char *str(const char *key, const char *fallback) const;
@@ -193,6 +196,7 @@ struct NuvioResult {
     bool audio_picked = false, subtitle_picked = false;   /* Jelly5: the viewer chose a track (app/track_memory) */
     int subtitle_delay_ms = 0;
     bool group_end = false;       /* Jelly5: ended as a SyncPlay group's item: the group plays on */
+    bool software_decoder = false;   /* Jelly5-IPTV, JELLY5_HWWATCH_V3: a channel reopened on it */
     int autoplay_count = 0;       /* Jelly5: for the next episode (ui/still_watching.h) */
     double autoplay_idle = 0;
 };

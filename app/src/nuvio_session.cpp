@@ -198,6 +198,7 @@ bool nuvio_request_parse(const char *json, NuvioRequest &r)
     r.live_remux_auto = r.live && bool_of(root, "liveRemuxAuto", false);   /* Jelly5-IPTV */
     r.live_remux_fallback = r.live && bool_of(root, "liveRemuxFallback", false);
     r.live_retry = r.live && bool_of(root, "liveRetry", false);
+    r.live_software = r.live && bool_of(root, "liveSoftwareDecoder", false);
 
     const cJSON *stream = cJSON_GetObjectItemCaseSensitive(root, "stream");
     r.stream_title = str_of(stream, "title");
@@ -394,6 +395,8 @@ std::string nuvio_result_json(const NuvioRequest &req, const NuvioResult &res)
         cJSON_AddStringToObject(o, "error", res.error.c_str());
     if (res.group_end)
         cJSON_AddBoolToObject(o, "groupEnd", 1);
+    if (res.software_decoder)
+        cJSON_AddBoolToObject(o, "softwareDecoder", 1);
     cJSON_AddNumberToObject(o, "autoplayCount", res.autoplay_count);
     cJSON_AddNumberToObject(o, "autoplayIdle", res.autoplay_idle);
     if (!res.action.empty()) {
