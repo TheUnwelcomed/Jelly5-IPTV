@@ -56,6 +56,7 @@
  */
 #include "evo_vdec_native.h"
 #include "evo_boot_log.h"
+#include "evo_avc_sps.h"   /* JELLY5_PICSIZE_V1, JELLY5_HWWATCH_V4 */
 #ifdef NUVIO_APP
 #include "dv_rpu.h"
 #endif
@@ -1099,6 +1100,13 @@ struct evo_vdec_native {
     int      post_flush_errs;
     int      since_flush_out;   /* pictures produced since the last flush */
 
+    /* JELLY5_PICSIZE_V1: the coded size of the H.264 sequence the decoder is
+     * in (its SPS); 0 before the first. JELLY5_HWWATCH_V4: decoders made
+     * afresh mid-stream, and the one AU being tried again on one. */
+    uint32_t seq_w, seq_h;
+    unsigned renews;
+    int      retrying;
+
     AVBSFContext        *bsf;
     const char          *bsf_name;   /* for rebuild on seek */
     AVCodecParameters   *bsf_par;    /* owned copy, for rebuild on seek */
@@ -1510,6 +1518,85 @@ __attribute__((noinline)) static int hevc_copy_base_layer(uint8_t *dst, const ui
     return o;
 }
 
+int evo_pb_late_skip_off(void);   /* evo_playback.c: 1 where the live guards do not act */
+static void drain_decoder(evo_vdec_native *n);
+
+/*
+ * JELLY5_HWWATCH_V4: a new decoder object on the slot's memory, mid-stream,
+ * as a seek makes one (slot_renew_decoder: a Reset alone can leave the decoder
+ * refusing every keyframe after). drain: first hand on what is still inside it
+ * - a picture size that changes, with a decoder that was working; not one that
+ * is refusing everything. Returns 0 on success; on failure the decoder is
+ * fatal, which the player's watchdog answers.
+ */
+static int avc_renew(evo_vdec_native *n, const char *why, int drain)
+{
+    if (!n->slot)
+        return -1;
+    if (drain)
+        drain_decoder(n);
+    n->pts_n = 0;   /* what went in and did not come out is gone with it */
+    const int rc = slot_renew_decoder(n->slot);
+    if (rc != 0) {
+        note("EVO vdec native: decoder renew (%s) FAILED rc=0x%08x -> fatal", why, (unsigned)rc);
+        n->fatal = 1;
+        n->dec = NULL;
+        return -1;
+    }
+    n->dec = n->slot->decoder;
+    n->need_irap = 0;
+    n->renews++;
+    note("EVO vdec native: decoder made afresh - %s (%u this stream)", why, n->renews);
+    return 0;
+}
+
+/*
+ * JELLY5_PICSIZE_V1, JELLY5_HWWATCH_V4: an H.264 SPS in an access unit. The
+ * first one gives the shown size when the open did not have it. A later one
+ * of another coded size, on a keyframe, starts a new sequence: the shown size
+ * follows it, and a decoder that has been making pictures is made afresh
+ * before the keyframe goes in (Cartoon Network,
+ * 2026-11-29: after its switches between 768x432 and 1920x1080 the decoder
+ * refused keyframe after keyframe). Returns 1 when it made the decoder afresh.
+ */
+static int avc_sequence(evo_vdec_native *n, const uint8_t *sps, int len, int idr)
+{
+    evo_avc_size z;
+    if (!evo_avc_sps_size(sps, len, &z))
+        return 0;
+    if (z.coded_w == n->seq_w && z.coded_h == n->seq_h) {
+        if (idr && n->disp_w && (z.shown_w != n->disp_w || z.shown_h != n->disp_h) && n->seq_w) {
+            note("EVO vdec native: the picture's crop changes: %ux%u -> %ux%u", n->disp_w, n->disp_h, z.shown_w,
+                 z.shown_h);
+            n->disp_w = z.shown_w;   /* the same coded size: the decoder goes on as it is */
+            n->disp_h = z.shown_h;
+        }
+        return 0;
+    }
+    const int first = n->seq_w == 0;
+    if (!first && !idr)
+        return 0;   /* a new sequence begins at an IDR */
+    int renewed = 0;
+    if (first) {
+        if (!n->disp_w || !n->disp_h) {
+            note("EVO vdec native: picture size from the stream: %ux%u (coded %ux%u)", z.shown_w, z.shown_h,
+                 z.coded_w, z.coded_h);
+            n->disp_w = z.shown_w;
+            n->disp_h = z.shown_h;
+        }
+    } else {
+        note("EVO vdec native: the picture changes size: %ux%u -> %ux%u (coded %ux%u)", n->disp_w, n->disp_h,
+             z.shown_w, z.shown_h, z.coded_w, z.coded_h);
+        if (n->since_flush_out > 0)
+            renewed = avc_renew(n, "a new picture size", 1) == 0;
+        n->disp_w = z.shown_w;
+        n->disp_h = z.shown_h;
+    }
+    n->seq_w = z.coded_w;
+    n->seq_h = z.coded_h;
+    return renewed;
+}
+
 /* `present` == 0 for a VP9 hidden (alt-ref / show_frame=0) coded frame: the
  * decoder still needs it for reference, but its output must not be paired to a
  * PTS or handed to the presenter (research repo, packetization.cpp). Always 1
@@ -1551,6 +1638,19 @@ static int decode_one(evo_vdec_native *n, const uint8_t *au, int size,
             return 0;
     } else {
         memcpy(slot_mem, au, (size_t)size);
+    }
+
+    /* JELLY5_PICSIZE_V1, JELLY5_HWWATCH_V4: H.264's sequence, and whether this is an IDR;
+     * where the live guards act (Settings: Hopp over sene bilder) */
+    int avc_idr = 0, renewed = 0;
+    if (n->desc->codec_type == SCE_VIDEODEC2_CODEC_AVC && !evo_pb_late_skip_off()) {
+        const uint8_t *sps = NULL;
+        int sps_len = 0;
+        avc_idr = evo_avc_au_scan(slot_mem, size, &sps, &sps_len) == 5;
+        if (sps && !n->retrying)
+            renewed = avc_sequence(n, sps, sps_len, avc_idr);
+        if (n->fatal)
+            return -1;
     }
 
     /* After a refused keyframe, every picture up to the next one references
@@ -1599,6 +1699,26 @@ static int decode_one(evo_vdec_native *n, const uint8_t *au, int size,
     }
     if (irap)
         n->need_irap = rc != 0;   /* refused: hold its dependents (see above) */
+    /*
+     * JELLY5_HWWATCH_V4: a refused IDR, from a decoder that had been making
+     * pictures: made afresh, it gets the keyframe once more. On 2026-11-30
+     * Cartoon Network's feed came back from an 8 s pause, the decoder flagged
+     * one picture and then refused about 100 in 2.4 s, keyframes too, and the
+     * player reopened the channel on the software decoder (6.6 s without a
+     * picture). Once per AU; if it is refused again the watchdog sees it as
+     * before.
+     */
+    if (rc != 0 && avc_idr && !renewed && !n->retrying && n->since_flush_out > 0) {
+        n->dec_fails++;
+        if (avc_renew(n, "a keyframe was refused", 0) != 0)
+            return -1;
+        n->retrying = 1;
+        const int again = decode_one(n, au, size, pts, present);
+        n->retrying = 0;
+        if (again == 0)
+            note("EVO vdec native: the keyframe decoded on the fresh decoder");
+        return again;
+    }
     if (rc != 0) {
         n->dec_fails++;
         if (!n->first_err_logged) {
