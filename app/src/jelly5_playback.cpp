@@ -15,6 +15,8 @@
 #include "app/track_memory.h"
 #include "app/spawn.h"
 #include "jf/json_num.h"
+#include "jf/jf_http.h"
+#include "live_remux.h"
 
 #include "evo_boot_trace.h"
 
@@ -25,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <pthread.h>
 #include <string>
@@ -308,6 +311,125 @@ bool remuxed_before(const std::string &channel_id)
 {
     std::lock_guard<std::mutex> g(s_remuxed_lock);
     return s_remuxed.count(channel_id) != 0;
+}
+
+/* Jelly5-IPTV, JELLY5_LIVEREMUX_V3: the server's remux of the channel playing, made ready
+ * while its direct stream plays on from its buffer (the player asks, through
+ * nuvio_player_set_remux_hooks, once reconnects keep splicing it). Made after the stop
+ * it took 8.8 s of the tuning screen (2026-11-29, Cartoon Network: 6.4 s for the server's
+ * first segment of a 6 s GOP, then the cushion), and the 23 s buffered went with it.
+ * Shared with the worker that makes it; the play loop takes it or lets it go. */
+struct RemuxPrep {
+    std::mutex lock;
+    int state = 0;            /* 0 being made, 1 ready, -1 not made */
+    bool abandoned = false;   /* the playback it was for ended without it: the worker closes what it opened */
+    jf::Playback pb;
+};
+std::mutex s_prep_lock;
+std::shared_ptr<RemuxPrep> s_prep;
+
+/* The master playlist and its first variant: a live channel's variant starts the server's
+ * job, and answers once its first segment is there. Not the segment itself: 3-6 MB on the
+ * path the direct stream still needs. (The URLs carry the token: not logged.) */
+bool warm_remux(const jf::Client &c, const std::string &master)
+{
+    const std::vector<std::string> headers = {c.auth_header()};
+    const jf::HttpResponse r = jf::http_request("GET", master, headers, "", 12);
+    const std::string variant = r.ok() ? live_remux::first_entry(r.body, master) : std::string();
+    return !variant.empty() && jf::http_request("GET", variant, headers, "", 12).ok();
+}
+
+/* (the player's thread) Starts making it; false when it cannot. */
+bool remux_prepare_start()
+{
+    jf::Client *c;
+    jf::Playback now;
+    {
+        std::lock_guard<std::mutex> g(s_session.lock);
+        c = s_session.client;
+        now = s_session.pb;
+    }
+    if (!c || now.item_id.empty() || !now.live)
+        return false;
+    auto prep = std::make_shared<RemuxPrep>();
+    {
+        std::lock_guard<std::mutex> g(s_prep_lock);
+        if (s_prep)
+            return false;   /* (one at a time) */
+        s_prep = prep;
+    }
+    const std::string id = now.item_id;
+    const int64_t max = (int64_t)settings::get().local.max_mbps * 1000000;
+    const bool started = jelly5::spawn([prep, c, id, max] {
+        jf::Playback pb;
+        bool ok = c->playback_info(id, 0, -1, -2, &pb, max, std::string(), true, std::string(), true) &&
+                  pb.play_method != "DirectPlay" && pb.url.find(".m3u8") != std::string::npos;
+        if (ok)
+            ok = warm_remux(*c, pb.url);
+        bool drop;
+        {
+            std::lock_guard<std::mutex> g(prep->lock);
+            drop = prep->abandoned || !ok;
+            prep->state = drop ? -1 : 1;
+            if (!drop)
+                prep->pb = pb;
+        }
+        if (drop && !pb.play_session_id.empty()) {   /* opened, and it will not play */
+            c->close_live_stream(pb);
+            c->stop_encoding(pb);
+        }
+    });
+    if (!started) {
+        std::lock_guard<std::mutex> g(s_prep_lock);
+        s_prep.reset();
+    }
+    return started;
+}
+
+int remux_prepare_state()
+{
+    std::shared_ptr<RemuxPrep> prep;
+    {
+        std::lock_guard<std::mutex> g(s_prep_lock);
+        prep = s_prep;
+    }
+    if (!prep)
+        return -1;
+    std::lock_guard<std::mutex> g(prep->lock);
+    return prep->state;
+}
+
+/* After a playback: the remux made ready for it, taken when the player went over to it
+ * (want), else let go: a ready one closed here, before the next channel opens; one still
+ * being made by its worker. */
+bool take_remux_prep(jf::Client &c, bool want, jf::Playback *out)
+{
+    std::shared_ptr<RemuxPrep> prep;
+    {
+        std::lock_guard<std::mutex> g(s_prep_lock);
+        prep.swap(s_prep);
+    }
+    if (!prep)
+        return false;
+    jf::Playback left;
+    bool took = false;
+    {
+        std::lock_guard<std::mutex> g(prep->lock);
+        if (prep->state == 1 && want) {
+            *out = std::move(prep->pb);
+            took = true;
+        } else if (prep->state == 1) {
+            left = std::move(prep->pb);
+        } else {
+            prep->abandoned = true;
+        }
+        prep->state = -1;
+    }
+    if (!left.play_session_id.empty()) {
+        c.close_live_stream(left);
+        c.stop_encoding(left);
+    }
+    return took;
 }
 
 /* next_id / prev_id: what Next and Previous play when it is not the list's
@@ -1380,9 +1502,17 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
     size_t run_pos = 0;   /* Tilfeldig: where in `order` the run is */
     double still_idle = 0;
     bool remux_now = false;   /* the player gave up on this channel's direct stream (JELLY5_LIVEREMUX_V2) */
+    jf::Playback prepared;    /* ...and the server's remux it made ready meanwhile (V3) */
+    bool have_prepared = false;
+    nuvio_player_set_remux_hooks(remux_prepare_start, remux_prepare_state);
     for (int chain = 0;; chain++) {
-        if (nuvio_player_stop_requested())
+        if (nuvio_player_stop_requested()) {
+            if (have_prepared) {   /* (V3: made ready, and it will not play) */
+                client.close_live_stream(prepared);
+                client.stop_encoding(prepared);
+            }
             return true;   /* the music stopped between tracks (a film's chain has no such stop) */
+        }
         jf::Playback pb;
         const int mbps = settings::get().local.max_mbps;
         if (item.type == "TvChannel") {
@@ -1399,8 +1529,19 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         const bool remux = item.type == "TvChannel" &&
                            (remux_mode == 2 || remux_now || (remux_mode == 1 && remuxed_before(item.id)));
         remux_now = false;
-        if (!client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
-                                  std::string(), item.type == "TvChannel", item.media_source_id, remux)) {
+        const bool ready = have_prepared && remux;   /* (V3: asked while the channel played) */
+        if (ready) {
+            pb = std::move(prepared);
+        } else if (have_prepared) {   /* (not this channel's: never) */
+            client.close_live_stream(prepared);
+            client.stop_encoding(prepared);
+        }
+        have_prepared = false;
+        prepared = jf::Playback();
+        if (ready)
+            evo_bt("jelly5: the server's remux, made ready while the channel played");
+        if (!ready && !client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
+                                            std::string(), item.type == "TvChannel", item.media_source_id, remux)) {
             *error = client.last_error();
             evo_bt("jelly5: playback info failed: %s", error->c_str());
             return chain > 0 && item.type != "TvChannel";   /* a channel zapped to says it could not open */
@@ -1545,6 +1686,9 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             result = s_session.result;
             pos = position_from_result(result, s_session.position);
         }
+        /* JELLY5_LIVEREMUX_V3: taken when the player went over to it, else let go */
+        have_prepared = take_remux_prep(client, item.type == "TvChannel" && action_from_result(result) == "remux",
+                                        &prepared);
         /* Tell the server in the background: the menus come back at once
          * (jelly5_wait_reports lets the home refresh wait for the position). */
         {

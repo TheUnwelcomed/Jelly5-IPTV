@@ -436,6 +436,7 @@ struct Session {
     long long wd_keys_refused = 0;    /* ...and refused (JELLY5_HWWATCH_V2) */
     long long splices_seen = 0;       /* JELLY5_LIVEREMUX_V2: evo_demux_splices() last read */
     live_remux::Watch remux_watch;    /* ...and this playback's splices */
+    double remux_warm_since = 0;      /* JELLY5_LIVEREMUX_V3: the server's remux being made ready */
         double vq_empty_since = 0;        /* underrun watch */
     int rebuffers = 0;
     double last_rebuffer_at = -1e9;
@@ -1221,6 +1222,23 @@ static void reopen_software(Session &s, const char *why)
  * took 0.3-0.8 s each time. So a rebuffer within 120 s of the last (step: the ones
  * before it) holds 3 s, then 4 s; the queue holds far more now (6.8 s in that log).
  * Where the late-picture skip acts (live TV; its Settings switch). The open keeps 2 s. */
+/* JELLY5_LIVEREMUX_V3: the app's (nuvio_player_set_remux_hooks) */
+static bool (*s_remux_start)() = nullptr;
+static int (*s_remux_state)() = nullptr;
+
+void nuvio_player_set_remux_hooks(bool (*start)(), int (*state)())
+{
+    s_remux_start = start;
+    s_remux_state = state;
+}
+
+static void stop_for_remux(Session &s)
+{
+    s.done = true;
+    s.res.state = "stopped";
+    s.res.action = "remux";
+}
+
 static int64_t live_cushion_us(const Session &s, int step = 0)
 {
     if (evo_stream_io_url_is_playlist(s.req.url.c_str()))
@@ -1537,16 +1555,41 @@ extern "C" void nuvio_player_run(const char *json)
              * Automatisk): a channel played directly that keeps being spliced by
              * reconnects stops here, and the app asks for it again through the
              * server's remux (live_remux.h has the rule). */
+            /* JELLY5_LIVEREMUX_V3: and plays on from its buffer while the app makes the
+             * server's remux ready; over to it once it is (or the buffer runs low, or 15 s
+             * pass), not through 9 s of the tuning screen and the buffer thrown away. */
             if (s.req.live_remux_auto) {
                 const long long n = evo_demux_splices();
                 if (n != s.splices_seen) {
                     s.splices_seen = n;
-                    if (live_remux::splice(s.remux_watch, now)) {
-                        evo_bt("nuvio: live: spliced by reconnects %d times in %.0f s - on through the server's remux",
-                               live_remux::kSplices, now - live_remux::first_of_last(s.remux_watch));
-                        s.done = true;
-                        s.res.state = "stopped";
-                        s.res.action = "remux";
+                    if (live_remux::splice(s.remux_watch, now) && s.remux_warm_since == 0) {
+                        const double span = now - live_remux::first_of_last(s.remux_watch);
+                        if (s_remux_start && s_remux_start()) {
+                            s.remux_warm_since = now;
+                            evo_bt("nuvio: live: spliced by reconnects %d times in %.0f s - the server's remux is being made ready, %.1f s buffered",
+                                   live_remux::kSplices, span, evo_demux_buffered_s());
+                        } else {
+                            evo_bt("nuvio: live: spliced by reconnects %d times in %.0f s - on through the server's remux",
+                                   live_remux::kSplices, span);
+                            stop_for_remux(s);
+                            continue;
+                        }
+                    }
+                }
+                if (s.remux_warm_since > 0) {
+                    /* Not made (a tuner that will not share the channel, say): the old way,
+                     * this stream closed first and the remux asked for after it. */
+                    const int state = s_remux_state ? s_remux_state() : -1;
+                    const double waited = now - s.remux_warm_since;
+                    const bool low = evo_demux_buffered_s() < 1.0;
+                    if (state != 0 || low || waited > 15.0) {
+                        evo_bt("nuvio: live: %s after %.1f s - on through the server's remux",
+                               state == 1    ? "the server's remux is ready"
+                               : state == -1 ? "the server's remux could not be made ready"
+                               : low         ? "the buffer ran low"
+                                             : "no remux yet",
+                               waited);
+                        stop_for_remux(s);
                         continue;
                     }
                 }

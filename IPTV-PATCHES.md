@@ -12,6 +12,7 @@ message:
 | JELLY5_AVLATE_V5 | a catch-up, once begun, goes on until the picture is under 0.06 s behind the sound (it stopped under 0.15 s and left the picture 0.12 to 0.20 s behind for minutes); `lateskip=` in the log counts from 0 for each stream |
 | JELLY5_AVLATE_V6 | a picture more than 1 s behind the sound (after a splice) is not raced there in runs of two: the queued pictures up to the keyframe at the sound are dropped, and the picture holds until the sound reaches it (it was 4 s of the picture racing to make up 7.6 s) |
 | JELLY5_SPLICE_V1 | after FFmpeg's http layer reconnects, a live stream starts over in the middle of a group of pictures; from there the decoder gets nothing until a whole keyframe (at most 3 s), so it neither makes damaged pictures of them nor, as the hardware decoder did three times, refuses everything after |
+| JELLY5_LIVEREMUX_V3 | *Automatisk*'s handoff: the channel plays on from its buffer while the server's remux is made ready (PlaybackInfo, then its master and variant playlists, which start the server's job and answer once its first segment is there), and goes over once it is, or the buffer runs low, or 15 s pass. It went through 8.8 s of the tuning screen and lost the 23 s buffered (2026-11-29, Cartoon Network). A remux made ready and not used is closed |
 | JELLY5_AVLATE_V7 | a rebuffer holds the sound with the picture, as the HDMI bitstream path already did: the decoded sound played on for up to 0.5 s while the picture stood, so the picture came back 0.37-0.50 s behind and was raced there (2026-11-29: 0.09 s behind as one began, 0.46 s after it) |
 | JELLY5_LIVECUSHION_V1 | a live channel played directly refills 2 s at its first rebuffer, 3 s at the next within 120 s, then 4 s (it was 2 s each time: on a feed that comes in bursts, eight rebuffers in 190 s); a playlist keeps 3 s, the open keeps 2 s |
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
@@ -141,9 +142,10 @@ Settings, Direkte-TV, *Pakk om på serveren* (from the next channel):
 
 - *Av* (Off, at first): every channel plays directly, as in Jelly5 0.9.0.
 - *Automatisk* (Automatic): a channel plays directly until reconnects have spliced it three times
-  within two minutes, each at least 10 s after the last one counted. Then the player stops it and
-  the app opens the same channel again through the server's remux, behind the tuning screen; for as
-  long as Jelly5 runs, that channel starts there. A run of reconnects during one stall counts once,
+  within two minutes, each at least 10 s after the last one counted. Then it plays on from its
+  buffer while the app has the server make its remux ready (V3), and goes over to it once it is
+  ready (or the buffer runs low, or 15 s pass, behind the tuning screen as before); for as long as
+  Jelly5 runs, that channel starts there. A run of reconnects during one stall counts once,
   a lone cut of the host's :443 (or two in the two minutes) keeps direct play, and a reconnect that
   brings nothing back (the server away) is no splice, so an outage goes on retrying the direct stream.
 - *Alltid* (Always): every channel through the server's remux.
@@ -172,8 +174,11 @@ What to read in the log:
 
 - `nuvio: live remux automatic - the server's remux after 3 splices within 120 s`: a channel played
   directly with *Automatisk*.
-- `nuvio: live: spliced by reconnects 3 times in 41 s - on through the server's remux`, then
-  `jelly5: <channel> again, through the server's remux`: it went over.
+- `nuvio: live: spliced by reconnects 3 times in 35 s - the server's remux is being made ready, 21.2 s
+  buffered`, then `the server's remux is ready after 6.9 s - on through the server's remux`,
+  `jelly5: <channel> again, through the server's remux` and `jelly5: the server's remux, made
+  ready while the channel played`: it went over (V3). `the buffer ran low`, `no remux yet` or `could
+  not be made ready` in place of `is ready`: it went over the old way, this stream closed first.
 - `jelly5: play <channel> (<id>) DirectStream DirectPlayError - live remux asked`: the server copies
   the video (the player's stats say *Direktestrøm*). `Transcode` there: it encodes.
 - On the server, the job's FFmpeg log starts with `Wrapper WEBFRONT: stock + omit_endlist + list=40`

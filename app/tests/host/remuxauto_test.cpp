@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Host test of the automatic live remux's rule (src/live_remux.h): splices fed at
- * given times, and when the channel goes over to the server's remux.
+ * given times, and when the channel goes over to the server's remux; and the playlist
+ * entry its warm-up asks for (first_entry).
  */
 #include "live_remux.h"
 
@@ -54,6 +55,27 @@ int main()
         if (!over || live_remux::first_of_last(w) != 100) {
             std::printf("FAIL first_of_last: %d %.1f\n", over, live_remux::first_of_last(w));
             s_failed++;
+        }
+    }
+    {
+        const std::string master = "https://h/jellyfin/videos/abc/master.m3u8?&DeviceId=d&ApiKey=k";
+        struct Case { const char *what, *m3u, *want; } cases[] = {
+            {"Jellyfin's master, its variant beside it",
+             "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,CODECS=\"avc1.640028,mp4a.40.2\"\nlive.m3u8?DeviceId=d&ApiKey=k\n",
+             "https://h/jellyfin/videos/abc/live.m3u8?DeviceId=d&ApiKey=k"},
+            {"CRLF and a trailing space", "#EXTM3U\r\n#EXT-X-STREAM-INF:BANDWIDTH=1\r\nmain.m3u8?x=1 \r\n",
+             "https://h/jellyfin/videos/abc/main.m3u8?x=1"},
+            {"from the server's root", "#EXTM3U\n/jellyfin/videos/abc/live.m3u8?x", "https://h/jellyfin/videos/abc/live.m3u8?x"},
+            {"a whole URL", "#EXTM3U\nhttp://other:8096/v.m3u8\n", "http://other:8096/v.m3u8"},
+            {"no entry", "#EXTM3U\n#EXT-X-ENDLIST\n\n", ""},
+            {"empty", "", ""},
+        };
+        for (const Case &k : cases) {
+            const std::string got = live_remux::first_entry(k.m3u, master);
+            if (got != k.want) {
+                std::printf("FAIL first_entry %s: '%s'\n", k.what, got.c_str());
+                s_failed++;
+            }
         }
     }
     if (s_failed)

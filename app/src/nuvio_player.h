@@ -47,4 +47,8 @@ void nuvio_player_set_stop(const std::atomic<bool> *stop);
 /* Jelly5: that stop is set (on the thread that set it): a chain checks it between
  * its requests to the server, so a stopped theme or music lets go of the player soon. */
 bool nuvio_player_stop_requested(void);
+/* Jelly5-IPTV, JELLY5_LIVEREMUX_V3: how the player asks the app for the server's remux of
+ * the channel playing, made ready while the channel plays on (the app sets them): start()
+ * false when it cannot be started; state() 0 being made, 1 ready, -1 not made. */
+void nuvio_player_set_remux_hooks(bool (*start)(), int (*state)());
 #endif
