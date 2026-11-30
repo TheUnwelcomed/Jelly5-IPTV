@@ -1543,8 +1543,11 @@ extern "C" void nuvio_player_run(const char *json)
                  * decoder refused every packet from where a reconnect had spliced the
                  * stream, and the picture stood for the full 20 s while the player
                  * rebuffered 11 times. Two refused keyframes and 2 s without a picture
-                 * reopen it; the software decoder played on through 8 more splices. */
-                const bool keys_refused = evo_pb_video_keys_refused() >= s.wd_keys_refused + 2;
+                 * reopen it; the software decoder played on through 8 more splices.
+                 * Live TV only, with the late-picture skip (its Settings switch in a
+                 * diagnostic build): a film keeps the hardware decoder as before. */
+                const bool keys_refused = !evo_pb_late_skip_off() &&
+                                          evo_pb_video_keys_refused() >= s.wd_keys_refused + 2;
                 if (!g_vdec_force_ffmpeg && evo_pb_active_backend() == EVO_VDEC_BACKEND_NATIVE &&
                     (evo_pb_decode_fatal() ||
                      (watch && consumed - s.wd_consumed > 36 &&
