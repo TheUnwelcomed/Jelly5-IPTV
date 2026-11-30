@@ -337,22 +337,6 @@ void evo_stream_io_apply_network_options(AVDictionary **opts, const char *url)
         av_dict_set(opts, "reconnect_at_eof", "1", 0);
 
     /*
-     * JELLY5_LIVETIMEOUT_V1: a live channel played directly reconnects after 3 s
-     * of silence, not 5. A live TS sends something every fraction of a second at
-     * any bitrate, so 3 s of nothing is a stall, and the 2 s saved are 2 s more of
-     * the cushion that has to last until the reconnect refills it. Live TV,
-     * 2026-11-29: twice in 8 minutes the buffer held about 7 s when the feed went
-     * quiet, the reconnect took 3.8 to 4 s to refill it, and the picture froze;
-     * 2 s sooner it would not have. "timeout" too: tcp takes its read timeout from
-     * it, over rw_timeout. It is also tcp's connect timeout, ample at 3 s. A
-     * playlist keeps its own: a segment may take longer to come.
-     */
-    if (live && !evo_stream_io_url_is_playlist(url)) {
-        av_dict_set(opts, "rw_timeout", "3000000", 0);
-        av_dict_set(opts, "timeout", "3000000", 0);
-    }
-
-    /*
      * HLS: accept every segment URL the playlist names.
      *
      * libavformat's hls demuxer refuses a segment whose URL does not end
