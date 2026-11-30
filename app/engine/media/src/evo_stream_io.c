@@ -214,6 +214,9 @@ char nuvio_stream_headers[4096];
 char nuvio_stream_user_agent[512];
 /* Jelly5: the stream is a live channel (the request says so; its URL may not). */
 int nuvio_stream_live;
+/* evo_playback.c: 1 when the live fixes do not act on this stream (Settings,
+ * Direkte-TV, Hopp over sene bilder); set before the open. */
+int evo_pb_late_skip_off(void);
 #endif
 
 /*
@@ -335,6 +338,31 @@ void evo_stream_io_apply_network_options(AVDictionary **opts, const char *url)
 #endif
     if (!evo_stream_io_url_is_playlist(url) && (live || !(url && strstr(url, "static=true"))))
         av_dict_set(opts, "reconnect_at_eof", "1", 0);
+#ifdef NUVIO_APP
+    /*
+     * JELLY5_LIVETIMEOUT_V2: a live channel played directly waits 20 s for its next
+     * bytes, not 5. A provider's feed can pause and then catch up in a burst: on
+     * 2026-11-29 Cartoon Network's stopped for 5 to 11 s at a time while the stack's
+     * proxy saw nothing wrong, and a refill after one held 9 s at once. A reconnect
+     * cannot bring the bytes sooner. The server starts a new connection 20000 bytes
+     * before the end of what it has, and in a pause that is where the old one was:
+     * a connection made in one got its 20000 bytes and then nothing ("Will
+     * reconnect at 20000"), and two reconnects in a row, 6 s apart, brought the same
+     * corrupt packet. So each one only repeated those bytes, and the seam cost the
+     * picture up to the next keyframe (SPLICE_V1); after five, the hardware decoder
+     * refused keyframes and the channel reopened on the CPU, and three in 36 s sent
+     * Automatisk over to the server's remux. Waiting on the one connection repeats
+     * nothing, and the burst brings the cushion back. Both options: tcp's own
+     * "timeout" is the one its reads wait for (tcp_open sets rw_timeout from it).
+     * The open and the probe keep their 12 s deadlines, so a channel that sends
+     * nothing still fails there. With the live fixes off (Settings, Direkte-TV,
+     * Hopp over sene bilder) it waits 5 s, as Jelly5 0.9.0 does.
+     */
+    if (live && !evo_stream_io_url_is_playlist(url) && !evo_pb_late_skip_off()) {
+        av_dict_set(opts, "rw_timeout", "20000000", 0);
+        av_dict_set(opts, "timeout", "20000000", 0);
+    }
+#endif
 
     /*
      * HLS: accept every segment URL the playlist names.
@@ -424,6 +452,10 @@ int evo_stream_io_open(const char *path,
 
     if (ctx->is_network) {
         evo_stream_io_apply_network_options(&opts, path);
+        /* JELLY5_LIVETIMEOUT_V2: a wait other than the usual 5 s, in the log */
+        const AVDictionaryEntry *rw = av_dict_get(opts, "rw_timeout", NULL, 0);
+        if (rw && strcmp(rw->value, "5000000") != 0)
+            SIO_BC("P8_01c3_RW_TIMEOUT", rw->value);
     } else {
         /* Prime the kernel storage controller for sequential read-ahead */
         SIO_BC("P8_01c_PREFETCH", "open+fadvise");

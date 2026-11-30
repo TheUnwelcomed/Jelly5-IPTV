@@ -17,17 +17,18 @@ message:
 | JELLY5_LIVECUSHION_V1 | a live channel played directly refills 2 s at its first rebuffer, 3 s at the next within 120 s, then 4 s (it was 2 s each time: on a feed that comes in bursts, eight rebuffers in 190 s); a playlist keeps 3 s, the open keeps 2 s |
 | JELLY5_LIVECUSHION_V2 | and on, while the rebuffers go on: a channel played directly to 6 s, then 8 s; a playlist (the server's remux or transcode) 3, 4, 6, then 8 s; each refill may wait twice its cushion. On 2026-11-29 Cartoon Network's feed came at about 0.6x real time all evening, and all three ways starved every 10-20 s on 3-4 s refills: on a feed that slow the wait is the same in total, and twice the cushion is half as many stops. The engine ends a refill early when a queue is full |
 | JELLY5_LIVERETRY_V1 | a channel whose first open fails at once (within 5 s) is asked for once more, 1.5 s later, before the error shows. On 2026-11-29 the first play after a restart got HTTP 500 from the server in 0.7 s; asked for again 3 s later, it played in 1.3 s |
+| JELLY5_LIVETIMEOUT_V2 | a live channel played directly waits 20 s for its next bytes before its connection reconnects, not 5 s (FFmpeg's `rw_timeout` and tcp's own `timeout`, which its reads wait for). On 2026-11-29 Cartoon Network's feed paused for 5 to 11 s at a time and then caught up in a burst, while the stack's proxy saw nothing wrong. Each pause past 5 s was a reconnect, and a reconnect starts 20000 bytes before the end of what the server has, which in a pause is where the old connection was: it brought nothing sooner, only those bytes again. That was four to five splices a minute, the hardware decoder refusing keyframes after five, and *Automatisk* over to the server's remux after three. The open and the probe keep their 12 s deadlines; a playlist keeps 5 s |
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
 | JELLY5_LIVEREMUX_V1 | Settings, Direkte-TV, *Pakk om på serveren* (Remux on the server): a channel comes as the server's HLS with its video copied, not as the server's raw live stream, so a dropped connection picks up in the segment it broke off in instead of starting over at the live point (a splice); a playlist's reconnect is not taken for a splice |
 | JELLY5_LIVEREMUX_V2 | the same switch's *Automatisk* (Automatic): a channel plays directly, and goes over to the server's remux once reconnects have spliced it three times within two minutes (each at least 10 s after the last one counted); once its remux has played (V4), it starts there for as long as Jelly5 runs. *Alltid* (Always) goes there at once, *Av* (Off) never; off at first. The rule is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 | JELLY5_LIVEREMUX_V4 | a remux that does not play goes back to direct play. One that never opens, shows no picture in 30 s or breaks off for good ends without the error screen: the channel plays directly, and its remux is not tried again for five minutes. *Automatisk* goes over only once the remux is ready, not when the buffer runs low, and stays direct when the server cannot make it. A channel starts on the remux next time only after its remux has played. On 2026-11-29 (Cartoon Network) the switch came with 0.5 s buffered, the remux did not open in 20 s, twice, and the channel stayed on it for the session. The memory is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 
-V5, V6, V7, SPLICE_V1, HWWATCH_V2 and LIVECUSHION_V1 and V2 act only where the late-picture skip does: live TV, as Settings,
-Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
+V5, V6, V7, SPLICE_V1, HWWATCH_V2, LIVECUSHION_V1 and V2 and LIVETIMEOUT_V2 act only where the late-picture skip does: live TV,
+as Settings, Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
 (JELLY5_LIVETIMEOUT_V1, reconnecting a live channel after 3 s of silence instead of 5, was taken out
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
-a splice.)
+a splice. V2 goes the other way.)
 
 LIVEREMUX_V1 to V4 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0. Both
 switches are in Settings' Direkte-TV section (Live TV), in every build; Diagnostikk keeps the log's.
@@ -105,6 +106,10 @@ What to read in the log:
   there should be none (V7); it read 0.37-0.50 s before.
 - `stream spliced by a reconnect - 37 packet(s) dropped up to the next keyframe`: the keyframe wait
   after a reconnect; `with no keyframe in sight, fed on` when it gave up after 3 s.
+- `bc P8_01c3_RW_TIMEOUT 20000000` as a channel opens: its connection waits 20 s for the feed
+  (LIVETIMEOUT_V2). A pause in the feed is then a `starving ... rebuffer` with no `IO error: Operation
+  timed out` or `Will reconnect at` before it, and `buf=` in the next 5-s line jumps when the burst
+  comes. `Will reconnect at` on a channel played directly now means 20 s with nothing.
 - `live: open <channel> LiveStreamId=... utc=...` and `live: stop LiveStreamId=... utc=...`: the
   channel's stream by the id Jellyfin and the stack's helpers log it under (`clean-transcodes2.sh`
   writes `LiveStreamId=...` too); grep both logs for it. utc= is the console's clock in epoch seconds
@@ -138,6 +143,11 @@ What to read in the log:
 5. **A rebuffer on a channel**: throttle the network during a channel until it buffers. Pass: after the
    buffering the picture goes on smoothly, with at most one catch-up line.
 6. **HDMI bitstream** to a receiver, if you use it: plays and seeks as before.
+7. **A channel whose feed pauses** (LIVETIMEOUT_V2): Cartoon Network as on 2026-11-29, *Pakk om på
+   serveren* on *Av* or *Automatisk*, 10 minutes. Pass: `P8_01c3_RW_TIMEOUT 20000000` at the open, no
+   `Will reconnect at` while it plays, and the rebuffers thin out as `buf=` grows after each pause (the
+   player falls back behind the live point by the longest pause). Then *Hopp over sene bilder* to
+   *Av*: no `P8_01c3_RW_TIMEOUT` line, and the reconnects of before.
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
 

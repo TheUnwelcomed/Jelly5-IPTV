@@ -65,7 +65,8 @@ int evo_stream_io_deadline_expired(const evo_stream_io_ctx_t *io_ctx);
 int evo_stream_io_url_is_playlist(const char *url);
 
 /**
- * The FFmpeg options a network open gets: bounded reconnects, 5 s timeouts, the
+ * The FFmpeg options a network open gets: bounded reconnects, 5 s timeouts (20 s
+ * for a live channel played directly, JELLY5_LIVETIMEOUT_V2), the
  * HLS segment allowlist widened - and reconnect_at_eof for a raw stream but NOT
  * for a playlist, where it turns every small playlist into a reconnect loop
  * (see the .c). Public so the policy can be tested without a network.
