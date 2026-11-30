@@ -83,14 +83,12 @@ static evo_late_skip g_late_skip = {
     .late_since = -1.0, .last_step = -1.0, .pts0 = INT64_MIN,
     .quiet_s = EVO_LATE_SKIP_QUIET_S, .shift_mark = -1,
 };
-#ifdef JELLY5_AVDIAG
-/* JELLY5_AVDIAG_V2: the late-picture skip for an A/B test on the console without
- * another build: Settings, Diagnostikk, "Hopp over sene bilder" (set at each
- * playback start). 0 off; 1 live TV only, as without this switch; 2 every
- * stream, films and episodes too. The log says which at each open and seek, and
- * the line every 5 s shows lateskip=...(off) where it does not act. */
+/* JELLY5_AVDIAG_V2: the late-picture skip's switch: Settings, Direkte-TV, "Hopp over
+ * sene bilder" (set at each playback start), in every build since the row moved there
+ * (6af06e5; before, a diagnostic build's only). 0 off; 1 live TV only, as without the
+ * switch; 2 every stream, films and episodes too. The log says which at each open and
+ * seek, and the line every 5 s shows lateskip=...(off) where it does not act. */
 static volatile int g_late_skip_mode = 1;
-#endif
 
 /* JELLY5_AVLATE_V4: the skip is for live TV. A channel's picture settles
  * behind the sound after a reconnect, a rebuffer or a provider's pause, and
@@ -101,12 +99,10 @@ static volatile int g_late_skip_mode = 1;
  * plays as a title, so it is not live here). */
 static int late_skip_applies(void)
 {
-#ifdef JELLY5_AVDIAG
-    if (g_late_skip_mode == 0)   /* JELLY5_AVDIAG_V2: the A/B switch */
+    if (g_late_skip_mode == 0)   /* JELLY5_AVDIAG_V2: the switch */
         return 0;
     if (g_late_skip_mode == 2)
         return 1;
-#endif
     return nuvio_stream_live != 0;
 }
 /* Keyframes handed to the decoder: a silent hardware decoder that has not
@@ -1054,15 +1050,10 @@ double evo_pb_audio_clock_s(void)   { return (double)audio_clock_seconds; }
 double evo_pb_audio_clock_shift_s(void) { return (double)audio_clock_shift / 48000.0; }   /* JELLY5_AVDIAG_V1 */
 /* JELLY5_AVDIAG_V1: video_rel - audio_rel of decode_next_video_frame(). The raw clocks do
  * not compare: the picture's is its timestamp, the sound's starts from 0 at an open or seek. */
-/* JELLY5_AVDIAG_V2: the A/B switch (Settings): 0 off, 1 live TV only, 2 every
- * stream. Without JELLY5_AVDIAG the skip is on for live TV only, always. */
+/* JELLY5_AVDIAG_V2: the switch (Settings, Direkte-TV): 0 off, 1 live TV only, 2 every stream. */
 void evo_pb_set_late_skip(int mode)
 {
-#ifdef JELLY5_AVDIAG
     g_late_skip_mode = mode < 0 || mode > 2 ? 1 : mode;
-#else
-    (void)mode;
-#endif
 }
 
 /* 1 when the skip does not act on the stream playing (the 5-s log line). */
