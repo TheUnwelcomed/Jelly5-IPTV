@@ -49,6 +49,7 @@ struct Local {
     bool theme_music = true;     /* a title's theme song, quietly, on its page */
     bool ask_version = false;    /* Play on the page of a title with several versions: the list of them first (off: the best plays) */
     bool check_updates = false;  /* opt-in: ask GitHub for a newer release at start */
+    bool live_remux = false;     /* Jelly5-IPTV: Live TV as the server's HLS with its codecs copied (remux), not its raw stream */
     bool diag_log = true;        /* Jelly5-IPTV, diagnostic builds: the log in /data/evoplayer (Diagnostikk) */
     int late_skip_mode = 1;      /* Jelly5-IPTV, diagnostic builds: the late-picture skip, 0 off, 1 live TV only, 2 every stream */     /* the display at 120 Hz when it can (smoother menus, 24p without judder) */
 };

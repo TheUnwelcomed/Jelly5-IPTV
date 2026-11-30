@@ -72,6 +72,10 @@ void evo_pb_live_guards_reset(void);      /* evo_playback.c: JELLY5_SPLICE_V1 */
  * The log line comes from inside the read that reconnected: this thread's
  * av_read_frame(), or the open's probe before this thread starts. */
 static volatile int s_http_reconnected = 0;
+/* JELLY5_LIVEREMUX_V1: not for HLS or DASH. A segment's reconnect asks for the rest of
+ * that file, and the server sends it (no jump to cut), whether the channel is the
+ * server's remux or its transcode. Set at the demux thread's start, read in it. */
+static int s_splice_markable = 1;
 
 void evo_demux_note_reconnect(void)
 {
@@ -1121,6 +1125,9 @@ void *demux_thread_func(void *arg) {
     /* JELLY5_SPLICE_V1: the last stream's stop logs a reconnect too ("Will reconnect
      * at ... Input/output error"); this one has not spliced yet */
     __atomic_store_n(&s_http_reconnected, 0, __ATOMIC_RELEASE);
+    s_splice_markable = !(play_fmt && ((play_fmt->url && evo_stream_io_url_is_playlist(play_fmt->url)) ||
+                                       (play_fmt->iformat && (strcmp(play_fmt->iformat->name, "hls") == 0 ||
+                                                              strcmp(play_fmt->iformat->name, "dash") == 0))));
     s_recover_allowed = demux_recover_allowed_for(play_fmt);
     /* Budget by what the rings actually got: cap plus the quarter of
      * overshoot must still fit, or the packets past it fall back to the
@@ -1207,7 +1214,7 @@ void *demux_thread_func(void *arg) {
                                 playback_profile >= 3 ? 300 : 500);
 
             if (demux_thread_running) {
-                if (__atomic_exchange_n(&s_http_reconnected, 0, __ATOMIC_ACQ_REL))
+                if (__atomic_exchange_n(&s_http_reconnected, 0, __ATOMIC_ACQ_REL) && s_splice_markable)
                     pkt->flags |= EVO_PKT_FLAG_SPLICE;   /* JELLY5_SPLICE_V1 */
                 packet_queue_push_timed(&video_packet_queue, pkt,
                                         packet_dur_us(pkt));

@@ -285,15 +285,21 @@ Item item_of(const cJSON *o)
  * Jellyfin and Emby do; neither sets SupportsDirectStream for an HLS remux). The video
  * is copied when only the container, the codec tag or, beside a picture, the sound
  * needs changing: DirectStream (jellyfin-web's dashboard: Remux / Direct stream).
- * Anything else, or no reasons at all, is a transcode. */
-std::string method_of(const std::string &url, bool has_video)
+ * Anything else, or no reasons at all, is a transcode.
+ * Jelly5-IPTV, JELLY5_LIVEREMUX_V1: DirectPlayError alone is Jellyfin's when nothing needs
+ * changing but neither direct path was allowed (the live remux asks for neither); the
+ * profile's HLS then copies H.264 and HEVC (its video codecs) and encodes anything else. */
+std::string method_of(const std::string &url, const std::string &video_codec)
 {
+    const bool has_video = !video_codec.empty();
     const size_t r = url.find("TranscodeReasons=");
     if (r == std::string::npos)
         return "Transcode";
     std::string list = url.substr(r + 17, url.find('&', r) - r - 17);
     for (size_t at; (at = list.find("%2C")) != std::string::npos || (at = list.find("%2c")) != std::string::npos;)
         list.replace(at, 3, ",");
+    if (list == "DirectPlayError")
+        return video_codec == "h264" || video_codec == "hevc" ? "DirectStream" : "Transcode";
     size_t start = 0;
     for (;;) {
         const size_t end = list.find(',', start);
@@ -1625,7 +1631,8 @@ std::string Client::device_profile_json(int64_t max_bitrate, int segment_s)
 
 bool Client::playback_info(const std::string &item_id, int64_t start_ticks, int audio_index,
                            int subtitle_index, Playback *out, int64_t max_bitrate,
-                           const std::string &media_source_id, bool channel, const std::string &prefer)
+                           const std::string &media_source_id, bool channel, const std::string &prefer,
+                           bool remux)
 {
     /* Dolby Vision profile 5 plays directly on both kinds: the GPU rebuilds it
      * from its RPU (src/dv_rpu.c). Emby used to be asked again for an encoded
@@ -1638,7 +1645,11 @@ bool Client::playback_info(const std::string &item_id, int64_t start_ticks, int 
                       device_profile_json(max_bitrate, channel ? (seg ? std::atoi(seg) : kLiveSegment) : 0) +
                       ",\"MaxStreamingBitrate\":" + std::to_string(cap) +
                       ",\"StartTimeTicks\":" + std::to_string(start_ticks) +
-                      ",\"EnableDirectPlay\":true,\"EnableDirectStream\":true"
+                      /* Jelly5-IPTV, JELLY5_LIVEREMUX_V1: no direct stream either: Jellyfin's
+                       * (10.11.4) is a progressive remux over plain HTTP, and Unwelcomed-IPTV's
+                       * wrapper takes only an "hls" job to its stock remux (WEBFRONT) */
+                      ",\"EnableDirectPlay\":" + std::string(remux ? "false" : "true") +
+                      ",\"EnableDirectStream\":" + std::string(remux ? "false" : "true") +
                       ",\"EnableTranscoding\":true,\"AllowVideoStreamCopy\":true"
                       ",\"AllowAudioStreamCopy\":true,\"AutoOpenLiveStream\":true";
     if (audio_index >= 0)
@@ -1706,7 +1717,7 @@ bool Client::playback_info(const std::string &item_id, int64_t start_ticks, int 
                       "&playSessionId=" + session + "&" + token_param() + "=" + token_;
             c.rank = 3;
         } else if (!transcoding.empty()) {
-            c.v.play_method = method_of(transcoding, !codec.empty());
+            c.v.play_method = method_of(transcoding, codec);
             c.v.url = server_ + transcoding;
             c.rank = c.v.play_method == "DirectStream" ? 2 : 1;
         } else if (const std::string ds = str_of(ms, "DirectStreamUrl");

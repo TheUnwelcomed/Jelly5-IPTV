@@ -1375,8 +1375,11 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
                 ui::show_tuning(item.id, item.name);
             jelly5_wait_reports(3000);   /* the last channel's stream closed before this one opens */
         }
+        /* Innstillinger: Pakk om direkte-TV på serveren (JELLY5_LIVEREMUX_V1): the channel as
+         * the server's HLS, its codecs copied, instead of the server's raw live stream */
+        const bool remux = item.type == "TvChannel" && settings::get().local.live_remux;
         if (!client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
-                                  std::string(), item.type == "TvChannel", item.media_source_id)) {
+                                  std::string(), item.type == "TvChannel", item.media_source_id, remux)) {
             *error = client.last_error();
             evo_bt("jelly5: playback info failed: %s", error->c_str());
             return chain > 0 && item.type != "TvChannel";   /* a channel zapped to says it could not open */
@@ -1421,8 +1424,8 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             evo_bt("jelly5: the series' tracks here: audio %d, subtitle %d", keep_audio, keep_subtitle);
             ask_with_tracks(client, item, (int64_t)mbps * 1000000, keep_audio, keep_subtitle, &pb);
         }
-        evo_bt("jelly5: play %s (%s) %s %s", item.name.c_str(), item.id.c_str(), pb.play_method.c_str(),
-               pb.transcode_reasons.c_str());
+        evo_bt("jelly5: play %s (%s) %s %s%s", item.name.c_str(), item.id.c_str(), pb.play_method.c_str(),
+               pb.transcode_reasons.c_str(), remux ? " - live remux asked" : "");
 #ifdef JELLY5_AVDIAG
         /* Jelly5-IPTV: the channel's stream by the id the server and the IPTV stack's helpers
          * log it under (LiveStreamId=...), with the console's wall clock: the two logs side by side. */

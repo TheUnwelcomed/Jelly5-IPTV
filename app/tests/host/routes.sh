@@ -23,7 +23,7 @@ build() {   # $1: the client's source folder, $2: output, the rest: extra flags
         "$1/jf_client.cpp" "$APP/tests/host/routes_test.cpp" "$OUT/cJSON.o" -o "$2"
 }
 build "$OUT/base" "$OUT/base_routes"
-build "$APP/src/jf" "$OUT/routes" -DROUTES_EMBY
+build "$APP/src/jf" "$OUT/routes" -DROUTES_EMBY -DROUTES_LIVE_REMUX
 "$OUT/base_routes" > "$OUT/base.txt"
 "$OUT/routes" > "$OUT/now.txt"
 sed -n '/^== jellyfin/,/^== emby/p' "$OUT/now.txt" | sed '/^== emby/d' > "$OUT/now_jellyfin.txt"

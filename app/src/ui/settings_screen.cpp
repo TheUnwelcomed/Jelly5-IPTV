@@ -106,6 +106,7 @@ const char *label_of(int row)
                                          T("Filmer med flere versjoner"),
                                          T("Oppskalering"),
                                          T("Buffer"),
+                                         T("Pakk om direkte-TV på serveren"),
                                          T("Foretrukket lydspråk"),
                                          T("Undertekster"),
                                          T("Undertekstspråk"),
@@ -239,6 +240,7 @@ std::string SettingsScreen::value(Row r) const
     case Buffer:
         return s.local.buffer_s < 60 ? std::to_string(s.local.buffer_s) + " s"
                                      : std::to_string(s.local.buffer_s / 60) + " min";
+    case LiveRemux: return s.local.live_remux ? T("På") : T("Av");   /* Jelly5-IPTV */
     case AudioLang: return T(kLangs[index_of(kLangs, s.server.audio_language)].name);
     case SubMode: return T(kModes[index_of(kModes, s.server.subtitle_mode)].name);
     case SubLang: return T(kLangs[index_of(kLangs, s.server.subtitle_language)].name);
@@ -379,6 +381,10 @@ void SettingsScreen::change(Row r, int dir)
         settings::set_local(s.local);
         break;
     }
+    case LiveRemux:   /* Jelly5-IPTV: from the next channel */
+        s.local.live_remux = !s.local.live_remux;
+        settings::set_local(s.local);
+        break;
     case StillWatching:   /* Av, after 3 episodes, after 2 hours (from the next playback) */
         s.local.still_watching = cycle(s.local.still_watching, 3);
         settings::set_local(s.local);
@@ -618,6 +624,7 @@ void SettingsScreen::draw(double, float dt)
     std::vector<const char *> notes = {
         T("Lyd, undertekster og autoavspilling lagres på kontoen din på serveren og gjelder i alle appene du bruker med den."),
         T("Oppskalering gjør video med lavere oppløsning enn TV-en skarpere (ikke HDR). AI er laget for animasjon."),
+        T("Pakk om direkte-TV: serveren sender kanalen som HLS uten å kode den på nytt, og etter et kort brudd fortsetter den der den slapp."),   /* Jelly5-IPTV */
         T("Språk følger PS5-en, eller velg her."),
         T("Jelly5 er fri programvare (GPL-3.0) og bygger på EVO Player og Nuvio PS5.")};
 #ifdef JELLY5_AVDIAG

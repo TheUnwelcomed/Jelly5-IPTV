@@ -14,12 +14,15 @@ message:
 | JELLY5_SPLICE_V1 | after FFmpeg's http layer reconnects, a live stream starts over in the middle of a group of pictures; from there the decoder gets nothing until a whole keyframe (at most 3 s), so it neither makes damaged pictures of them nor, as the hardware decoder did three times, refuses everything after |
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
 | JELLY5_AVDIAG_V1 | `JELLY5_AVDIAG=1 app/scripts/build.sh`: the engine's log on the console with both clocks, the offset between them and the late skips, for reading a freeze or a desync after the fact |
+| JELLY5_LIVEREMUX_V1 | Settings, *Pakk om direkte-TV på serveren* (Remux live TV on the server), off at first: a channel comes as the server's HLS with its video copied, not as the server's raw live stream, so a dropped connection picks up in the segment it broke off in instead of starting over at the live point (a splice); a playlist's reconnect is not taken for a splice |
 
 V5, V6, SPLICE_V1 and HWWATCH_V2 act only where the late-picture skip does: live TV, and in a diagnostic
 build as Settings' *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
 (JELLY5_LIVETIMEOUT_V1, reconnecting a live channel after 3 s of silence instead of 5, was taken out
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
 a splice.)
+
+LIVEREMUX_V1 is a switch of its own, in every build; with it *Av* (Off) a channel plays as in Jelly5 0.9.0.
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
 diagnostic log is opt-in at build time and not meant for a release build.
@@ -117,3 +120,44 @@ What to read in the log:
 6. **HDMI bitstream** to a receiver, if you use it: plays and seeks as before.
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
+
+## Remuxing live TV on the server (LIVEREMUX_V1)
+
+With *Pakk om direkte-TV på serveren* on (Settings, Avspilling; from the next channel), a channel's
+PlaybackInfo allows neither direct play nor a direct stream; stream copy stays allowed. Jellyfin 10.11.4
+then answers with the device profile's HLS (MPEG-TS segments, 1 s asked for), and its ffmpeg copies the
+video when it is H.264 or HEVC; AAC, AC-3 and E-AC-3 sound is copied too, other sound is encoded (cheap).
+Only direct play off is not enough: Jellyfin makes that a progressive remux over plain HTTP, which the
+stack's wrapper does not take to its stock remux. Leave the switch off for channels with MPEG-2 or VC-1
+video: HLS does not carry them, so the server encodes them. Keep *Maks kvalitet* on automatic: a cap below
+the channel's bitrate makes the server encode, as it does without the switch.
+
+On Unwelcomed-IPTV the job goes the way a browser's remux does: `ffmpeg-wrapper.sh` takes an HLS job
+with no `file:` in its arguments (a transcode has one, in `-profile:v:0`) to its WEBFRONT route: stock
+ffmpeg, `omit_endlist+delete_segments`, 40 segments, `-copyts` left out (LIVE_TS_JUMP_V1).
+
+What it changes: a dropped connection to the server resumes in the segment it broke off in, where the
+raw stream started over at the server's live point (a jump in the content, which SPLICE_V1 cuts). What
+it costs: the start waits for the server's first segment, and each channel change starts a new job on
+the server. At the start the player is close behind the live edge, so a few short rebuffers in the
+first minute are expected (the capped transcode of 2026-11-29 had five in 45 s, then none); the player
+falls back far enough that the server's 40 segments carry it.
+
+What to read in the log:
+
+- `jelly5: play <channel> (<id>) DirectStream DirectPlayError - live remux asked`: the server copies
+  the video (the player's stats say *Direktestrøm*). `Transcode` there: it encodes.
+- On the server, the job's FFmpeg log starts with `Wrapper WEBFRONT: stock + omit_endlist + list=40`
+  and has `-codec:v:0 copy`.
+- No `stream spliced by a reconnect` lines while it plays: a playlist is not marked.
+
+The console test:
+
+1. *Maks kvalitet* on automatic, the switch *På*, *Tøm loggen*, *Sett et merke i loggen*. Play a
+   channel that stalls by itself (Nicktoons, Cartoon Network) for 10 minutes. Pass: the lines above,
+   after the first minute no rebuffers and no jumps in the content, `av=` near 0.
+2. Cut the console's network for about 10 s. Pass: it goes on where it was after the rebuffer, with
+   no jump (a cut longer than the server's window jumps to the live edge, at a segment's start).
+3. Change channel five times. Pass: each one opens; on the server no job is left running for a
+   channel that was left.
+4. The same channel with the switch *Av*, for comparison: the log of each run is what to keep.

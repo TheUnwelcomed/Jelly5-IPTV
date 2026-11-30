@@ -387,11 +387,14 @@ public:
     /* media_source_id: that version only (the server applies the indices to the version
      * it names, and to none without one); empty: every version, the indices not sent.
      * channel: a Live TV channel (its server transcode is asked for short segments).
-     * prefer: every version, but this one plays (first in versions) when the server has it. */
+     * prefer: every version, but this one plays (first in versions) when the server has it.
+     * remux (Jelly5-IPTV, JELLY5_LIVEREMUX_V1): neither direct play nor a direct stream
+     * is offered, so the server answers with the profile's HLS, the video copied into it
+     * where HLS carries the codec (Jellyfin 10.11: H.264, HEVC). */
     bool playback_info(const std::string &item_id, int64_t start_ticks, int audio_index,
                        int subtitle_index, Playback *out, int64_t max_bitrate = 0,
                        const std::string &media_source_id = std::string(), bool channel = false,
-                       const std::string &prefer = std::string());
+                       const std::string &prefer = std::string(), bool remux = false);
     std::string image_url(const std::string &owner, const char *type, const std::string &tag,
                           int width) const;
     /* Subtitle auto-sync (evo_subsync): what it reads from the server instead of the

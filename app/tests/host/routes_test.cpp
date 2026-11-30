@@ -7,6 +7,8 @@
  * against main's client too and compares the Jellyfin lines, so a change for
  * Emby that alters a Jellyfin request shows up here; the Emby lines are
  * checked against what Emby 4.10 answers (tests/host/run.sh emby).
+ * ROUTES_LIVE_REMUX (this tree only): Jelly5-IPTV's live remux asks PlaybackInfo for
+ * neither direct path, and its HLS answer reads as a direct stream for H.264 only.
  */
 #include "jf_client.h"
 #include "jf_http.h"
@@ -18,16 +20,25 @@
 namespace jf {
 
 static std::string s_server = "http://srv";
+static std::string s_body;                     /* the last request's (ROUTES_LIVE_REMUX) */
+static std::string s_remux_codec = "h264";     /* the channel's video in the remux answer */
 
 /* A JSON answer good enough for the parsers: a user, a playable item, else {}. */
 HttpResponse http_request(const std::string &method, const std::string &url, const std::vector<std::string> &,
-                          const std::string &, int)
+                          const std::string &body, int)
 {
     const std::string path = url.rfind(s_server, 0) == 0 ? url.substr(s_server.size()) : url;
     std::printf("%s %s\n", method.c_str(), path.c_str());
+    s_body = body;
     HttpResponse r;
     r.status = 200;
-    if (path.find("/PlaybackInfo") != std::string::npos)
+    if (path.find("/PlaybackInfo") != std::string::npos && body.find("\"EnableDirectPlay\":false") != std::string::npos)
+        /* Jellyfin 10.11.4's answer to a channel that needs nothing changed */
+        r.body = R"({"PlaySessionId":"ps2","MediaSources":[{"Id":"ms1","SupportsDirectPlay":false,"LiveStreamId":"ls1",)"
+                 R"("TranscodingUrl":"/videos/ch1/master.m3u8?MediaSourceId=ms1&VideoCodec=h264,hevc&)"
+                 R"(TranscodeReasons=DirectPlayError&ApiKey=TOKEN","TranscodingSubProtocol":"hls",)"
+                 R"("MediaStreams":[{"Type":"Video","Codec":")" + s_remux_codec + R"(","Height":1080,"Index":0}]}]})";
+    else if (path.find("/PlaybackInfo") != std::string::npos)
         r.body = R"({"PlaySessionId":"ps1","MediaSources":[{"Id":"ms1","SupportsDirectPlay":true,)"
                  R"("MediaStreams":[{"Type":"Video","Codec":"hevc","Height":2160,"Index":0}]}]})";
     else if (path.rfind("/Users/Me", 0) == 0 || path.rfind("/Users/u1", 0) == 0)
@@ -114,6 +125,29 @@ int main()
     run(emby);
     emby.logout();   /* (new: into run() once main has it, for Jellyfin's line too) */
     std::printf("SOCKET %s\n", emby.socket_url().substr(jf::s_server.size()).c_str());
+#endif
+#ifdef ROUTES_LIVE_REMUX
+    std::printf("== live remux\n");
+    jf::Client tv(jf::s_server, "dev1", "PS5");
+    tv.set_session("TOKEN", "u1", "u");
+    auto has = [](const char *f) { return jf::s_body.find(f) != std::string::npos; };
+    jf::Playback pb;
+    tv.playback_info("ch1", 0, -1, -2, &pb, 0, std::string(), true);
+    const bool plain = has("\"EnableDirectPlay\":true") && has("\"EnableDirectStream\":true") && pb.play_method == "DirectPlay";
+    tv.playback_info("ch1", 0, -1, -2, &pb, 0, std::string(), true, std::string(), true);
+    const bool asked = has("\"EnableDirectPlay\":false") && has("\"EnableDirectStream\":false") &&
+                       has("\"EnableTranscoding\":true") && has("\"AllowVideoStreamCopy\":true") &&
+                       has("\"AllowAudioStreamCopy\":true");
+    const bool copied = pb.play_method == "DirectStream" && pb.url.find("/master.m3u8?") != std::string::npos &&
+                        pb.transcode_reasons == "DirectPlayError" && pb.live_stream_id == "ls1";
+    jf::s_remux_codec = "mpeg2video";   /* HLS does not carry it: the server encodes */
+    tv.playback_info("ch1", 0, -1, -2, &pb, 0, std::string(), true, std::string(), true);
+    const bool encoded = pb.play_method == "Transcode";
+    std::printf("REMUX plain %d asked %d copied %d encoded %d\n", plain, asked, copied, encoded);
+    if (!plain || !asked || !copied || !encoded) {
+        std::printf("FAIL: the live remux's request or its answer\n");
+        return 1;
+    }
 #endif
     return 0;
 }
