@@ -266,6 +266,7 @@ EOF
             "LIVEOUTAGE_V1|the server did not answer for the next"
             "LIVEOUTAGE_V1 (30 s for one outage)|and what follows are left to the demuxer"
             "LIVEDEEP_V1|P8_01c4_LIVE_START"
+            "LIVEHOLD_V1|the picture starts once"
             "HWWATCH_V5|the software decoder took over in place"
             "HWWATCH_V4|decoder made afresh"
             "PICSIZE_V1|picture size from the stream"

@@ -80,7 +80,8 @@ bool adjustable(int r)
     return (r >= SettingsScreen::Quality && r <= SettingsScreen::SkipCommercial) || r == SettingsScreen::SeerrOn ||
            r == SettingsScreen::SeerrAuth || r == SettingsScreen::SeerrImages ||
            (r >= SettingsScreen::AppLanguage && r <= SettingsScreen::Updates) ||
-           r == SettingsScreen::LiveRemux || r == SettingsScreen::LateSkip || r == SettingsScreen::DiagLog;
+           r == SettingsScreen::LiveRemux || r == SettingsScreen::LiveHold || r == SettingsScreen::LateSkip ||
+           r == SettingsScreen::DiagLog;
 }
 
 /* The sign-in Seerr gets: where the server has no Quick Connect (Emby; Seerr has
@@ -126,6 +127,7 @@ const char *label_of(int row)
                                          T("Forhåndsvisning"),
                                          T("Reklame"),
                                          T("Pakk om på serveren"),
+                                         T("Direkte-TV-buffer"),
                                          T("Hopp over sene bilder"),
                                          "Seerr",
                                          T("Adresse"),
@@ -245,6 +247,8 @@ std::string SettingsScreen::value(Row r) const
                                      : std::to_string(s.local.buffer_s / 60) + " min";
     case LiveRemux:   /* Jelly5-IPTV: off, when a channel keeps reconnecting, always */
         return s.local.live_remux_mode == 1 ? T("Automatisk") : s.local.live_remux_mode == 2 ? T("Alltid") : T("Av");
+    case LiveHold:   /* Jelly5-IPTV, JELLY5_LIVEHOLD_V1: how much of a channel is held before it starts */
+        return s.local.live_hold_s > 0 ? std::to_string(s.local.live_hold_s) + " s" : std::string(T("Av"));
     case AudioLang: return T(kLangs[index_of(kLangs, s.server.audio_language)].name);
     case SubMode: return T(kModes[index_of(kModes, s.server.subtitle_mode)].name);
     case SubLang: return T(kLangs[index_of(kLangs, s.server.subtitle_language)].name);
@@ -389,6 +393,16 @@ void SettingsScreen::change(Row r, int dir)
         s.local.live_remux_mode = cycle(s.local.live_remux_mode, 3);
         settings::set_local(s.local);
         break;
+    case LiveHold: {   /* Jelly5-IPTV: Av, 6, 12, 18, 24, 30 s (from the next channel) */
+        constexpr int n = sizeof settings::kLiveHoldChoices / sizeof *settings::kLiveHoldChoices;
+        int i = 0;
+        for (int k = 0; k < n; k++)
+            if (settings::kLiveHoldChoices[k] == s.local.live_hold_s)
+                i = k;
+        s.local.live_hold_s = settings::kLiveHoldChoices[cycle(i, n)];
+        settings::set_local(s.local);
+        break;
+    }
     case StillWatching:   /* Av, after 3 episodes, after 2 hours (from the next playback) */
         s.local.still_watching = cycle(s.local.still_watching, 3);
         settings::set_local(s.local);
@@ -576,9 +590,9 @@ Action SettingsScreen::input(uint32_t p)
             static const char *const mode_said[] = {"OFF", "live TV only", "every stream"};
             static const char *const remux_said[] = {"off", "automatic", "always"};
             const int mode = settings::get().local.late_skip_mode, remux = settings::get().local.live_remux_mode;
-            evo_bt("===== MARK %d: late-picture skip %s, live remux %s, utc=%lld =====", m_marks,
+            evo_bt("===== MARK %d: late-picture skip %s, live remux %s, live buffer %d s, utc=%lld =====", m_marks,
                    mode_said[mode >= 0 && mode <= 2 ? mode : 1], remux_said[remux >= 0 && remux <= 2 ? remux : 0],
-                   (long long)std::time(nullptr));
+                   settings::get().local.live_hold_s, (long long)std::time(nullptr));
             evo_boot_log_flush();
         }
         else if (m_row == DiagClear)
@@ -631,6 +645,7 @@ void SettingsScreen::draw(double, float dt)
         T("Lyd, undertekster og autoavspilling lagres på kontoen din på serveren og gjelder i alle appene du bruker med den."),
         T("Oppskalering gjør video med lavere oppløsning enn TV-en skarpere (ikke HDR). AI er laget for animasjon."),
         T("Pakk om på serveren: Automatisk spiller kanalen direkte og går over til serverens HLS (uten ny koding) når den kobler til på nytt gang på gang. Alltid går rett dit. Klarer ikke serveren det, spilles kanalen direkte."),   /* Jelly5-IPTV */
+        T("Direkte-TV-buffer: kanalen starter når så mye er hentet og holder seg så langt bak direkte, som på en telefon, så pauser i signalet ikke stopper den. Kanalbyttet venter høyst halvparten så lenge (minst 8 s)."),   /* Jelly5-IPTV, JELLY5_LIVEHOLD_V1 */
         T("Hopp over sene bilder styrer også de andre direkte-TV-rettelsene: kuttet etter en gjentilkobling, ventetiden når kanalen stopper opp, vakten over maskinvaredekoderen og lyden og bufferen ved bufring."),
         T("Språk følger PS5-en, eller velg her."),
         T("Jelly5 er fri programvare (GPL-3.0) og bygger på EVO Player og Nuvio PS5.")};

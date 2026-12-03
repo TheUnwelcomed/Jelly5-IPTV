@@ -25,7 +25,7 @@ public:
         Quality, Version, Upscale, Buffer, AudioLang, SubMode, SubLang, SubSize, SubBackground, Autoplay, StillWatching, AudioDelay, NightMode, Bitstream,
         ThemeMusic,
         SkipIntro, SkipOutro, SkipRecap, SkipPreview, SkipCommercial,   /* "Hopp over": in segments::Type order */
-        LiveRemux, LateSkip,   /* Jelly5-IPTV: "Direkte-TV" */
+        LiveRemux, LiveHold, LateSkip,   /* Jelly5-IPTV: "Direkte-TV" */
         SeerrOn, SeerrUrl, SeerrAuth, SeerrAccount, SeerrImages, SeerrTest,
         AppLanguage, HomePosters, Refresh, VrAuto, VrAmbilight, VrSoftness, Updates, Together, ServerInfo,
         DiagLog, DiagMark, DiagClear,   /* Jelly5-IPTV: "Diagnostikk", a diagnostic build only */

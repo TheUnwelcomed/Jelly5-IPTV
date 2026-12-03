@@ -33,4 +33,44 @@ inline int step_after(int step, double quiet_s)
     return down >= step ? 0 : step - static_cast<int>(down);
 }
 
+/*
+ * JELLY5_LIVEHOLD_V1 (Innstillinger, Direkte-TV, Direkte-TV-buffer): a channel's
+ * picture starts once this much of it is held, and it plays that far behind what
+ * arrives from then on, as a phone or a browser does on the server's HLS: there
+ * the player starts three segments from the newest (RFC 8216, 6.3.3), 18 s with
+ * Jellyfin's 6 s segments, and nothing ever brings it closer. Jelly5 started on 2
+ * to 3 s. An IPTV feed comes in bursts with pauses between: on 2026-11-29 Cartoon
+ * Network West, which a phone and a browser played through, held 7 to 13 s in
+ * Jelly5 and stopped each time the feed paused for longer than was held (at 444,
+ * 744 and 1171 s); the stack's proxy measured pauses of 9.8 s in two minutes of
+ * it, and of up to 16.4 s in 86 hours of all channels.
+ *
+ * The wait is short where the feed brings a head start, as a provider's
+ * connection does (it begins some 20 s back and sends that at once): in 20 of 37
+ * channel starts in the logs of 2026-11-2x, 18 s of the channel had arrived
+ * within 10 s of the button, in 15 of them within 6 s. Where it comes no faster
+ * than it airs, every second held is a second waited, so the wait is bounded: half
+ * the buffer, and not under the 8 s a start could always wait. What is short of
+ * the buffer then is made up by the first pause, once (a stop adds its length to
+ * the distance behind live, and nothing takes it back). 0: off, the cushion a
+ * start always had. The same at a reopen (the connection broke off, the decoder
+ * was changed): it joins the channel where it airs, with nothing held.
+ */
+constexpr int kHoldDefaultS = 18;
+
+/* What a channel's start (or reopen) waits to hold: the buffer asked for, and not
+ * less than `base_us`, the cushion it always waited for. */
+inline long long start_hold_us(int hold_s, long long base_us)
+{
+    const long long hold = hold_s > 0 ? hold_s * 1000000LL : 0;
+    return hold > base_us ? hold : base_us;
+}
+
+/* ...and for how long at most, ms. */
+inline int start_wait_ms(int hold_s)
+{
+    const int half = hold_s > 0 ? hold_s * 500 : 0;
+    return half > 8000 ? half : 8000;
+}
+
 } // namespace live_cushion

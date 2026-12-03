@@ -430,6 +430,7 @@ struct Session {
     std::string resub_url;
     int resub_stream = -1;
     double open_started = 0;
+    double start_wait_s = 0;          /* JELLY5_LIVEHOLD_V1: the longest this open's start may wait for its buffer */
     double last_frame_at = 0;
     double last_pos = 0, last_pos_change = 0;
     double wd_since = 0;              /* hardware decoder watchdog */
@@ -1481,8 +1482,20 @@ extern "C" void nuvio_player_run(const char *json)
                     evo_bt("nuvio: open failed");
                 } else {
                     s.opened = true;
-                    if (s.req.live)   /* (before the first picture, behind the tuning screen) */
-                        evo_demux_rebuffer(live_cushion_us(s), 8000);
+                    if (s.req.live) {   /* (before the first picture, behind the tuning screen) */
+                        /* JELLY5_LIVEHOLD_V1 (Innstillinger, Direkte-TV: Direkte-TV-buffer;
+                         * live_cushion.h): the picture starts once this much is held, as a
+                         * phone or a browser starts three segments behind the newest. The
+                         * same at a reopen, which joins the channel with nothing held. */
+                        const int hold_s = settings::get().local.live_hold_s;
+                        const int64_t hold = live_cushion::start_hold_us(hold_s, live_cushion_us(s));
+                        const int wait_ms = live_cushion::start_wait_ms(hold_s);
+                        s.start_wait_s = wait_ms / 1000.0;
+                        evo_demux_rebuffer(hold, wait_ms);
+                        if (hold_s > 0)
+                            evo_bt("nuvio: live: the picture starts once %.0f s are held, or after %.0f s (live buffer %d s)",
+                                   hold / 1e6, s.start_wait_s, hold_s);
+                    }
                     nuvio_subs_open(play_fmt, video_stream_index);
                     refresh_audio(s);
                     restore_subtitles(s);
@@ -1781,7 +1794,8 @@ extern "C" void nuvio_player_run(const char *json)
             s.st.open_stage = s.req.str("opening", "Opening stream\xE2\x80\xA6");
             s.st.open_progress = 0;
         }
-        if (!s.started && !s.failed && s.opened && now - s.open_started > 30.0) {
+        /* (JELLY5_LIVEHOLD_V1: a start that waits for its buffer has that long more) */
+        if (!s.started && !s.failed && s.opened && now - s.open_started > 30.0 + s.start_wait_s) {
             if (s.req.live_remux_fallback) {
                 stop_for_direct(s, "showed no picture in 30 s");
                 continue;

@@ -20,6 +20,7 @@ message:
 | JELLY5_LIVECUSHION_V2 | and on, while the rebuffers go on: a channel played directly to 6 s, then 8 s; a playlist (the server's remux or transcode) 3, 4, 6, then 8 s; each refill may wait twice its cushion. On 2026-11-29 Cartoon Network's feed came at about 0.6x real time all evening, and all three ways starved every 10-20 s on 3-4 s refills: on a feed that slow the wait is the same in total, and twice the cushion is half as many stops. The engine ends a refill early when a queue is full |
 | JELLY5_LIVECUSHION_V3 | a live refill that began in a pause of the feed gives itself its whole time again, once, when packets come back after a gap of 2 s or more. It let the player go at the first packet back with nothing held (`deadline packets=0 held_ms=0`), so the picture moved for a moment and the player stopped again: a second rebuffer for the same pause. On 2026-11-29 (Cartoon Network HD, its feed pausing for 8 to 17 s) nine refills ended so, played directly, through the server's remux and transcoded |
 | JELLY5_LIVECUSHION_V4 | a live channel keeps its refill step between stalls, one step down for every ten minutes without one, where it went back to the first after 120 s. On 2026-11-29 Cartoon Network West played directly stopped at 8, 444, 744 and 1171 s, each a "rebuffer #1" with a 2 s refill, where a phone and a browser, further behind live, play it through. Now each takes the next step, and the player ends up about as far behind live as they are. The rule is `app/src/live_cushion.h`, tested by `app/tests/host/livecushion.sh` |
+| JELLY5_LIVEHOLD_V1 | Settings, Direkte-TV, *Direkte-TV-buffer* (Live TV buffer): *Av*, 6, 12, 18 (the default), 24 or 30 s. A channel's picture starts once that much of it is held, and it plays that far behind what arrives from then on, as a phone or a browser does on the server's HLS (three segments behind the newest, 18 s with Jellyfin's 6 s segments). Jelly5 started on 2 to 3 s: Cartoon Network West, which a phone and a browser played through, held 7 to 13 s in Jelly5 on 2026-11-29 and stopped each time its feed paused for longer than that. Where the feed brings a head start (a provider's connection begins some 20 s back and sends that at once: in 20 of 37 channel starts in the logs, 18 s had arrived within 10 s of the button) the wait is a few seconds; where it comes no faster than it airs, the start waits half the buffer at most, and not under the 8 s it always could, and the first pause makes up the rest, once. The same at a reopen, which joins the channel with nothing held. It needs nothing of the server and acts on a channel played directly and through the remux alike. The rule is `live_cushion::start_hold_us` and `start_wait_ms`, tested by `app/tests/host/livecushion.sh` |
 | JELLY5_LIVERETRY_V1 | a channel whose first open fails at once (within 5 s) is asked for once more, 1.5 s later, before the error shows. On 2026-11-29 the first play after a restart got HTTP 500 from the server in 0.7 s; asked for again 3 s later, it played in 1.3 s |
 | JELLY5_LIVETIMEOUT_V2 | a live channel played directly waits 20 s for its next bytes before its connection reconnects, not 5 s (FFmpeg's `rw_timeout` and tcp's own `timeout`, which its reads wait for). On 2026-11-29 Cartoon Network's feed paused for 5 to 11 s at a time and then caught up in a burst, while the stack's proxy saw nothing wrong. Each pause past 5 s was a reconnect, and a reconnect starts 20000 bytes before the end of what the server has, which in a pause is where the old connection was: it brought nothing sooner, only those bytes again. That was four to five splices a minute, the hardware decoder refusing keyframes after five, and *Automatisk* over to the server's remux after three. The open and the probe keep their 12 s deadlines; a playlist keeps 5 s |
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
@@ -42,8 +43,9 @@ as Settings, Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the pl
 again: on a feed that pauses often it cut connections that would have gone on, and every reconnect is
 a splice. V2 goes the other way.)
 
-LIVEREMUX_V1 to V6 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0. Both
-switches are in Settings' Direkte-TV section (Live TV), in every build; Diagnostikk keeps the log's.
+LIVEREMUX_V1 to V6 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0.
+LIVEHOLD_V1 is a third: *Av* starts a channel on the 2 to 3 s it always did. All three are in Settings'
+Direkte-TV section (Live TV), in every build; Diagnostikk keeps the log's.
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
 diagnostic log is opt-in at build time and not meant for a release build.
@@ -90,13 +92,17 @@ FTP).
   from the next playback; the A/B switch for test 0. It switches the cut, the keyframe wait after a
   reconnect and the watchdog's refused keyframes (V6, SPLICE_V1, HWWATCH_V2) with the skip.
 - *Pakk om på serveren* (Remux on the server): below, after these tests.
+- *Direkte-TV-buffer* (Live TV buffer): *Av*, 6, 12, 18, 24 or 30 s, from the next channel. How much of a
+  channel is held before its picture starts, and how far behind live it then plays (LIVEHOLD_V1). 18 s
+  is what a phone or a browser keeps; *Av* for a tuner whose signal never pauses, where it only makes a
+  channel change slower.
 
 **Settings, Diagnostikk** (Diagnostics; a diagnostic build only):
 
 - *Diagnoselogg* (Diagnostic log): on or off, at once. On at first; the row shows the file's size.
   Off for everyday use: then no file is written.
 - *Sett et merke i loggen* (Put a mark in the log): a line `===== MARK 1: late-picture skip live TV
-  only, live remux automatic, utc=... =====`, to find each test run, and its time to find it in the
+  only, live remux automatic, live buffer 18 s, utc=... =====`, to find each test run, and its time to find it in the
   server's logs.
 - *Tøm loggen* (Clear the log): the file emptied, to start a test with nothing else in it.
 
@@ -154,7 +160,7 @@ What to read in the log:
   (`date -d @<utc>` on the server).
 
 0. **Proof that it is needed**: the same reconnect with the skip off and on. Settings: Diagnostikk,
-   *Tøm loggen*; Direkte-TV, *Hopp over sene bilder* to *Av* and *Pakk om på serveren* to *Av*;
+   *Tøm loggen*; Direkte-TV, *Hopp over sene bilder*, *Pakk om på serveren* and *Direkte-TV-buffer* to *Av*;
    Diagnostikk, *Sett et merke i loggen*. Start a channel, cut the
    console's network for about 10 s, let it come back, and watch it for two minutes. A channel whose
    feed stalls by itself every minute or two does the same with no cable pulled: watch it for about
@@ -195,6 +201,16 @@ What to read in the log:
    10 minutes. Pass: no `reopening at` line and no new `P8_01a_SIO_ENTER` while it plays; each
    `decoder made afresh` is followed by pictures (`framesout=` rising in the heartbeat), or by `takes
    over in place`. `first frame` reads 1080 rows at every open.
+
+10. **A channel whose feed pauses, held like a phone holds it** (LIVEHOLD_V1): *Direkte-TV-buffer* 18 s,
+   Cartoon Network West (or any channel that stopped now and then), 20 minutes, first with *Pakk om på
+   serveren* *Alltid*, then *Av*. Pass: each open logs `the picture starts once 18 s are held, or after
+   9 s`, the loading screen's bar fills, and `P8_03_PREBUFFER_DONE` follows with `filled ... held_ms=18000`
+   within a few seconds where the feed brought a head start, or `deadline` with what 9 s brought where
+   it did not; `buf=` in the 5-s lines then stays over about 10 s and no `starving at` follows (one,
+   soon after a `deadline` start, makes up what was short). Five channel changes: none takes more than
+   about 10 s longer than with the buffer *Av*. Then *Av* for one open: no `the picture starts once`
+   line, `target_ms=2000` (3000 through the remux), as before.
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
 
@@ -237,8 +253,9 @@ outage of the server's address is waited out for up to 30 s (LIVEOUTAGE_V1), and
 from what it holds. It holds the provider's opening backlog: a remux started
 with the channel (*Alltid*) plays from the oldest segment of its playlist (LIVEDEEP_V1), so it sits as
 far behind live as a phone does, and rides over the feed's pauses and the server's outages as a phone
-does. What it costs: the start waits for the server's first segment, and each channel change starts a
-new job on the server. A remux *Automatisk* goes over to while a channel plays has no backlog to start
+does. With *Direkte-TV-buffer* (LIVEHOLD_V1) the start waits until that much is held, here as on a
+channel played directly. What it costs: the start waits for the server's first segment, and each channel
+change starts a new job on the server. A remux *Automatisk* goes over to while a channel plays has no backlog to start
 from (the server's live stream was opened earlier), so it starts with what it made while it was made
 ready, and its first rebuffers build the rest (LIVECUSHION_V4).
 

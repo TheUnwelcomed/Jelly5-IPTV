@@ -111,6 +111,12 @@ void load_local()
         const int m = cJSON_IsBool(v) ? (cJSON_IsTrue(v) ? 2 : 0) : jf::to_int<int>(cJSON_GetNumberValue(v));
         s_all.local.live_remux_mode = m >= 0 && m <= 2 ? m : 0;
     }
+    if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "liveHoldSeconds")) {   /* Jelly5-IPTV, JELLY5_LIVEHOLD_V1 */
+        const int h = jf::to_int<int>(cJSON_GetNumberValue(v));
+        for (int c : kLiveHoldChoices)   /* (missing or not a choice: the default) */
+            if (c == h)
+                s_all.local.live_hold_s = c;
+    }
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "diagLog"))   /* Jelly5-IPTV */
         s_all.local.diag_log = cJSON_IsTrue(v);
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "lateSkipMode")) {
@@ -208,6 +214,7 @@ void set_local(const Local &l)
     cJSON_AddBoolToObject(j, "askVersion", l.ask_version);
     cJSON_AddBoolToObject(j, "checkUpdates", l.check_updates);
     cJSON_AddNumberToObject(j, "liveRemux", l.live_remux_mode);   /* Jelly5-IPTV */
+    cJSON_AddNumberToObject(j, "liveHoldSeconds", l.live_hold_s);   /* Jelly5-IPTV */
     cJSON_AddBoolToObject(j, "diagLog", l.diag_log);   /* Jelly5-IPTV */
     cJSON_AddNumberToObject(j, "lateSkipMode", l.late_skip_mode);
     cJSON *st = cJSON_CreateObject();

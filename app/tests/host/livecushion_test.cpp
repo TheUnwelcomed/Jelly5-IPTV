@@ -86,10 +86,58 @@ static void test_plays()
     CHECK(step_after(r, 140 + 2 * kStepDownS - 140) == kTopStep - 2, "twenty quiet minutes after a run: two down");
 }
 
+/* JELLY5_LIVEHOLD_V1: what a channel's start waits to hold, and for how long. */
+static void test_hold()
+{
+    using live_cushion::start_hold_us;
+    using live_cushion::start_wait_ms;
+    const long long raw = 2000000, list = 3000000;   /* the cushion a start always waited for */
+    CHECK(start_hold_us(0, raw) == raw && start_hold_us(0, list) == list, "off: the cushion a start always had");
+    CHECK(start_wait_ms(0) == 8000, "...and the 8 s it could always wait");
+    CHECK(start_hold_us(-5, raw) == raw && start_wait_ms(-5) == 8000, "a value under 0: as off");
+    CHECK(start_hold_us(18, raw) == 18000000 && start_hold_us(18, list) == 18000000, "18 s: that much is held");
+    CHECK(start_wait_ms(18) == 9000, "...waited for half as long at most");
+    CHECK(start_wait_ms(6) == 8000 && start_wait_ms(12) == 8000, "a short buffer: the 8 s a start could always wait");
+    CHECK(start_wait_ms(24) == 12000 && start_wait_ms(30) == 15000, "24 and 30 s: 12 and 15 s");
+    CHECK(start_hold_us(1, list) == list, "never under the cushion it always waited for");
+    CHECK(live_cushion::kHoldDefaultS == 18, "the default: three 6 s segments, a phone's distance behind live");
+
+    /* A start as the player and the demuxer make it: content comes in as `got(t)` seconds
+     * of the channel by t seconds after the open; the picture starts when the buffer is
+     * held or the wait is over. -> the wait, and what is held then. */
+    struct Start { double waited, held; };
+    auto start = [](int hold_s, double head_start_s, double rate) {
+        const double need = start_hold_us(hold_s, 2000000) / 1e6, limit = start_wait_ms(hold_s) / 1e3;
+        for (double t = 0.0;; t += 0.1) {
+            const double got = head_start_s + rate * t;
+            if (got >= need || t >= limit)
+                return Start{t, got};
+        }
+    };
+    /* a provider's connection that begins 25 s back and sends that at once (20 of 37
+     * starts in the logs): no wait to speak of, and the whole buffer held */
+    const Start burst = start(18, 25.0, 1.0);
+    CHECK(burst.waited < 0.2 && burst.held >= 18.0, "a head start of 25 s: starts at once with 18 s held");
+    /* a feed with no head start, at the speed it airs: waits the 9 s, holds what came */
+    const Start plain = start(18, 0.0, 1.0);
+    CHECK(plain.waited >= 9.0 && plain.waited < 9.2 && plain.held >= 9.0 && plain.held < 9.3,
+          "no head start: the wait ends at 9 s, with 9 s held");
+    /* part of a head start: the rest comes at the speed it airs */
+    const Start part = start(18, 12.0, 1.0);
+    CHECK(part.waited >= 5.9 && part.waited < 6.2 && part.held >= 18.0, "12 s of head start: 6 s more for the rest");
+    /* off: as a start always was */
+    const Start off = start(0, 0.0, 1.0);
+    CHECK(off.waited >= 1.9 && off.waited < 2.2 && off.held < 2.2, "off: 2 s held after 2 s");
+    /* a feed that is paused as the channel opens: the wait ends, the start is not held up */
+    const Start paused = start(18, 1.0, 0.0);
+    CHECK(paused.waited >= 9.0 && paused.waited < 9.2, "a feed that sends nothing: started after the wait all the same");
+}
+
 int main()
 {
     test_rule();
     test_plays();
+    test_hold();
     if (failures) {
         std::printf("livecushion: %d failure(s)\n", failures);
         return 1;
