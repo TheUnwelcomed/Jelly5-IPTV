@@ -6,6 +6,7 @@
  * remote on fake pads; no console or server needed. Run by input.sh.
  */
 #define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE   /* glibc: usleep (nuvio_input.c), which POSIX.1-2008 alone leaves out */
 #include <assert.h>
 #include <stdio.h>
 #include <time.h>

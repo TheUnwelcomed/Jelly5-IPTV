@@ -32,8 +32,8 @@ message:
 | JELLY5_LIVEREMUX_V2 | the same switch's *Automatisk* (Automatic): a channel plays directly, and goes over to the server's remux once reconnects have spliced it three times within two minutes (each at least 10 s after the last one counted); once its remux has played (V4), it starts there for as long as Jelly5 runs (V5: only a remux *Automatisk* chose). *Alltid* (Always) goes there at once, *Av* (Off) never; off at first. The rule is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 | JELLY5_LIVEREMUX_V4 | a remux that does not play goes back to direct play. One that never opens, shows no picture in 30 s or breaks off for good ends without the error screen: the channel plays directly, and its remux is not tried again for five minutes. *Automatisk* goes over only once the remux is ready, not when the buffer runs low, and stays direct when the server cannot make it. A channel starts on the remux next time only after its remux has played. On 2026-11-29 (Cartoon Network) the switch came with 0.5 s buffered, the remux did not open in 20 s, twice, and the channel stayed on it for the session. The memory is in `app/src/live_remux.h`, tested by `app/tests/host/remuxauto.sh` |
 | JELLY5_LIVEREMUX_V5 | *Automatisk* remembers only the channels it moved to the server's remux itself. On 2026-11-29 Cartoon Network had played through the remux under *Alltid*, and then started there under *Automatisk* too, as if it had kept reconnecting, and stalled there every half minute. The rule is `live_remux::starts_on_remux` and `remembers`, tested by `app/tests/host/remuxauto.sh` |
-| JELLY5_LIVEREMUX_V6 | a channel's remux is asked for without the *Maks kvalitet* cap, as its direct play is: the remux copies the channel's own video, the bits direct play brings. With the cap, a channel whose source says more than it (an M3U tuner's channel often says 20 Mbit/s) came back as a 720p transcode, 5 of the 15 remuxes asked for from 2026-11-29 on (`Transcode ContainerBitrateExceedsLimit`, Cartoon Network HD and Boomerang), 6 to 12 s to start and made on the server's processor. Tested by `app/tests/host/routes.sh` |
-| JELLY5_LIVEOUTAGE_V1 | a channel played through the server's remux waits out the server's outages: a playlist reload or a segment whose connection is refused, reset, timed out or answered with a 5xx is asked for again every second for up to 30 s, while the picture plays on from what is held; a stop ends the wait at once, and an answer from the server (a 404, a refused token) is not waited for. The server's address refused every connection for 10 to 14 s at least six times between 2026-11-29 19:32 and 2026-11-30 01:29. The direct stream cannot ride that over (Jellyfin starts a reconnected live stream at its live point: +8.10 s on Cartoon Network HD, +10.58 s on Cartoon Network West), but the remux keeps its last 40 segments, and on 2026-11-29 one fetched the 17.5 s it had missed in a 13.8 s outage and played on where it was. The rule is `app/engine/media/include/evo_live_outage.h`, tested by `app/tests/host/liveoutage.sh` |
+| JELLY5_LIVEREMUX_V6 | a channel's remux is asked for without the *Maks kvalitet* cap: it is asked for to have the channel's own video copied. The cap still holds for a channel asked for without the remux (the switch *Av*), where the server transcodes what is over it as before. With the cap, a channel whose source says more than it (an M3U tuner's channel often says 20 Mbit/s) came back as a 720p transcode, 5 of the 15 remuxes asked for from 2026-11-29 on (`Transcode ContainerBitrateExceedsLimit`, Cartoon Network HD and Boomerang), 6 to 12 s to start and made on the server's processor. Tested by `app/tests/host/routes.sh` |
+| JELLY5_LIVEOUTAGE_V1 | a channel played through the server's remux waits out the server's outages: a playlist reload or a segment whose connection is refused, reset, timed out or answered with a 5xx is asked for again every second, for up to 30 s in all for one outage, while the picture plays on from what is held; a stop ends the wait at once, and an answer from the server (a 404, a refused token) is not waited for and ends the outage. After the 30 s every open fails at once again, so the player says the connection was lost as before, half a minute later. The server's address refused every connection for 10 to 14 s at least six times between 2026-11-29 19:32 and 2026-11-30 01:29. The direct stream cannot ride that over (Jellyfin starts a reconnected live stream at its live point: +8.10 s on Cartoon Network HD, +10.58 s on Cartoon Network West), but the remux keeps its last 40 segments, and on 2026-11-29 one fetched the 17.5 s it had missed in a 13.8 s outage and played on where it was. The rule is `app/engine/media/include/evo_live_outage.h`, tested by `app/tests/host/liveoutage.sh` |
 | JELLY5_LIVEDEEP_V1 | the first open of a channel's remux starts at the oldest segment its playlist holds (FFmpeg's `live_start_index` 0), not three from the end: with 1 s segments that was a 3 s cushion, and a remux went over to mid-play stopped 3.4, 9.8 and 10.5 s in (2026-11-29). A remux started with the channel (*Alltid*) has the provider's opening backlog in its playlist (the stack's proxy logged new connections starting 6 to 29 s back; direct play held 13 to 14.5 s within seconds of opening), and that is now the cushion, as a phone keeps one. A reopen joins near the live point as before, rather than show again what was seen |
 
 V5 to V8, AVSTART_V1, SPLICE_V1, HWWATCH_V2 to V5, PICSIZE_V1, LIVECUSHION_V1 to V4, LIVETIMEOUT_V2, LIVEOUTAGE_V1 and LIVEDEEP_V1 act only where the late-picture skip does: live TV,
@@ -74,6 +74,11 @@ JELLY5_AVDIAG=1 app/scripts/build.sh
 
 On a shared host with no root, `bash scripts/build-on-shared-host.sh` makes this build, with everything it needs
 put under your home folder.
+
+`bash scripts/check.sh` does that and checks all that can be checked without the console: the host tests
+that need no server, then the build, then the built app (warnings the build did not have before, the
+kernel imports, the package's integrity, the title's parameters, and that the app holds this revision's
+code). It ends with one line per check, and says not to install a build that failed one.
 
 Close Jelly5 with the PS button before deploying. The log is `/data/evoplayer/jelly5-diag.log` (over
 FTP).
@@ -219,8 +224,8 @@ video when it is H.264 or HEVC; AAC, AC-3 and E-AC-3 sound is copied too, other 
 Only direct play off is not enough: Jellyfin makes that a progressive remux over plain HTTP, which the
 stack's wrapper does not take to its stock remux. Leave the switch off for channels with MPEG-2 or VC-1
 video: HLS does not carry them, so the server encodes them. The remux is asked for without the *Maks
-kvalitet* cap (V6): it carries what direct play carries, and with the cap a channel whose source says
-20 Mbit/s came back encoded at 720p.
+kvalitet* cap (V6): with the cap a channel whose source says 20 Mbit/s came back encoded at 720p. For a
+channel under the cap, set the switch to *Av*: the server then transcodes it as before.
 
 On Unwelcomed-IPTV the job goes the way a browser's remux does: `ffmpeg-wrapper.sh` takes an HLS job
 with no `file:` in its arguments (a transcode has one, in `-profile:v:0`) to its WEBFRONT route: stock
@@ -228,8 +233,8 @@ ffmpeg, `omit_endlist+delete_segments`, 40 segments, `-copyts` left out (LIVE_TS
 
 What it changes: a dropped connection to the server resumes in the segment it broke off in, where the
 raw stream started over at the server's live point (a jump in the content, which SPLICE_V1 cuts). An
-outage of the server's address is waited out, a request at a time, for up to 30 s each (LIVEOUTAGE_V1),
-and the player plays on from what it holds. It holds the provider's opening backlog: a remux started
+outage of the server's address is waited out for up to 30 s (LIVEOUTAGE_V1), and the player plays on
+from what it holds. It holds the provider's opening backlog: a remux started
 with the channel (*Alltid*) plays from the oldest segment of its playlist (LIVEDEEP_V1), so it sits as
 far behind live as a phone does, and rides over the feed's pauses and the server's outages as a phone
 does. What it costs: the start waits for the server's first segment, and each channel change starts a
@@ -264,7 +269,8 @@ What to read in the log:
 - `nuvio: live: the server did not answer for the next segment (Connection refused) - asked again every
   1 s for up to 30 s while the picture plays on from what is held`, then `the server answered again after
   12.4 s (13 tries) - the stream goes on where it was`: an outage waited out (LIVEOUTAGE_V1). `did not
-  answer in 30.0 s ... left to the demuxer`: one that went on longer, handled as before.
+  answer in 30.0 s ... left to the demuxer`: one that went on longer; from there the player's own
+  `stream broke off` and its retries, as before.
 
 The console test:
 

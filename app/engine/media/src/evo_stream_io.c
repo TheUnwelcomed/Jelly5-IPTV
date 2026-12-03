@@ -56,6 +56,7 @@ struct evo_stream_io_ctx {
     double  deadline_at;
     int     deadline_hit;
     volatile int aborted;      /* evo_stream_io_abort: fail every blocking call */
+    evo_live_outage outage;    /* JELLY5_LIVEOUTAGE_V1: the server's outage being waited out */
 };
 
 static double sio_now_seconds(void)
@@ -265,6 +266,15 @@ static int sio_live_hls_sub_open(const struct AVFormatContext *s, AVIOContext **
            s->iformat->name && strcmp(s->iformat->name, "hls") == 0;
 }
 
+/* The outage state of the stream `s` is (the context this file's open made for
+ * it, which its interrupt callback carries); NULL for any other. */
+static evo_live_outage *sio_outage_of(const struct AVFormatContext *s)
+{
+    if (s->interrupt_callback.callback != sio_interrupt_cb || !s->interrupt_callback.opaque)
+        return NULL;
+    return &((evo_stream_io_ctx_t *)s->interrupt_callback.opaque)->outage;
+}
+
 /* Wait `seconds` in tenths, unless a stop or a deadline (the interrupt callback)
  * comes first. -> 1 when one came. */
 static int sio_wait_interruptible(const struct AVFormatContext *s, double seconds)
@@ -287,33 +297,43 @@ static int sio_io_open(struct AVFormatContext *s, AVIOContext **pb, const char *
     int ret = sio_open_once(s, pb, url, flags, options ? *options : NULL, &left);
 #ifdef NUVIO_APP
     /* JELLY5_LIVEOUTAGE_V1: the server away - asked again until it answers, while
-     * the player plays from what it holds. Never the URL in the log: it carries the
-     * token. */
-    if (ret < 0 && evo_live_outage_error(ret) && sio_live_hls_sub_open(s, pb)) {
-        const double began = sio_now_seconds();
+     * the player plays from what it holds; 30 s in all for one outage, whichever
+     * playlist reloads and segments fall in it. Never the URL in the log: it
+     * carries the token. */
+    evo_live_outage *o = sio_live_hls_sub_open(s, pb) ? sio_outage_of(s) : NULL;
+    if (o && ret < 0 && ret != AVERROR_EXIT) {
         const char *what = evo_stream_io_url_is_playlist(url) ? "playlist" : "segment";
+        const int was_spent = o->spent;
+        int in_outage = o->on;   /* before this open, or from it on */
         char why[64];
-        int tries = 1;
-        av_strerror(ret, why, sizeof why);
-        evo_bt("nuvio: live: the server did not answer for the next %s (%s) - asked again every %.0f s for up "
-               "to %.0f s while the picture plays on from what is held", what, why, EVO_LIVE_OUTAGE_EVERY_S,
-               EVO_LIVE_OUTAGE_WAIT_S);
-        while (ret < 0 && evo_live_outage_again(ret, sio_now_seconds() - began)) {
+        while (ret < 0 && ret != AVERROR_EXIT && evo_live_outage_failed(o, ret, sio_now_seconds())) {
+            in_outage = 1;
+            if (o->tries == 1) {
+                av_strerror(ret, why, sizeof why);
+                evo_bt("nuvio: live: the server did not answer for the next %s (%s) - asked again every %.0f s for "
+                       "up to %.0f s while the picture plays on from what is held", what, why,
+                       EVO_LIVE_OUTAGE_EVERY_S, EVO_LIVE_OUTAGE_WAIT_S);
+            }
             if (sio_wait_interruptible(s, EVO_LIVE_OUTAGE_EVERY_S)) {
                 ret = AVERROR_EXIT;   /* a stop, or the open's own deadline */
                 break;
             }
             ret = sio_open_once(s, pb, url, flags, options ? *options : NULL, &left);
-            tries++;
         }
-        if (ret >= 0) {
-            evo_bt("nuvio: live: the server answered again after %.1f s (%d tries) - the stream goes on where it was",
-                   sio_now_seconds() - began, tries);
-        } else if (ret != AVERROR_EXIT) {
+        if (ret < 0 && ret != AVERROR_EXIT) {
             av_strerror(ret, why, sizeof why);
-            evo_bt("nuvio: live: the server did not answer in %.1f s (%s, %d tries) - the %s is left to the demuxer",
-                   sio_now_seconds() - began, why, tries, what);
+            if (o->spent && !was_spent)
+                evo_bt("nuvio: live: the server did not answer in %.1f s (%s, %d tries) - the %s and what follows "
+                       "are left to the demuxer", sio_now_seconds() - o->since, why, o->tries, what);
+            else if (!o->on && in_outage)   /* its own answer: the outage is over (evo_live_outage_failed) */
+                evo_bt("nuvio: live: the server answered again, with an error for the %s (%s)", what, why);
         }
+    }
+    if (o && ret >= 0) {
+        if (o->on)
+            evo_bt("nuvio: live: the server answered again after %.1f s (%d tries) - the stream goes on where it was",
+                   sio_now_seconds() - o->since, o->tries);
+        evo_live_outage_answered(o);
     }
 #endif
     if (options) {

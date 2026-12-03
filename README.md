@@ -266,6 +266,7 @@ Tests run on the build machine (they need libcurl's headers: `libcurl4-openssl-d
 - `app/tests/host/routes.sh`: no server needed; checks that every Jellyfin request is the same as on `main`
 - `app/tests/host/home_sections.sh`: no server needed; how Jellyfin's home-screen order is read
 - `app/tests/host/lateskip.sh`: no server needed; the late-picture skip, by hand and in a model of the decoder, the sound clock and the presentation clock
+- `scripts/check.sh`: every test that needs no server, then the build and the built app's own checks, with one line per check at the end (`BUILD=plain` where the toolchain is already set up; on a shared host it builds with `scripts/build-on-shared-host.sh`)
 
 ## Credits
 

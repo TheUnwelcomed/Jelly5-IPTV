@@ -19,6 +19,7 @@
 
 #include <libavcodec/avcodec.h>   /* JELLY5_HWWATCH_V5: FF_THREAD_* */
 #include <libavformat/avformat.h>
+#include <libavutil/cpu.h>     /* JELLY5_HWWATCH_V5: av_cpu_count */
 #include <libavutil/frame.h>
 #include <libavutil/mathematics.h>
 #include <libavutil/pixdesc.h>
@@ -713,7 +714,13 @@ static void video_to_software_now(void)
     vp.width = par->width;
     vp.height = par->height;
     vp.avctx_params = par;
-    vp.thread_count = 4;   /* as PlaybackController opens a picture of 1080p and under */
+    /* threads as PlaybackController's open gives the software decoder: 4 for a picture of
+     * 1080p and under, every core it can get (8 to 16) for a larger one */
+    vp.thread_count = 4;
+    if ((long)par->width * (long)par->height > 1920L * 1088L) {
+        const int cpus = av_cpu_count();
+        vp.thread_count = cpus < 8 ? 8 : (cpus > 16 ? 16 : cpus);
+    }
     vp.thread_type = par->codec_id == AV_CODEC_ID_HEVC ? FF_THREAD_FRAME : FF_THREAD_SLICE;
     vp.flag2_fast = par->codec_id == AV_CODEC_ID_HEVC;
     vp.skip_loop_filter = EVO_VDEC_KEEP;

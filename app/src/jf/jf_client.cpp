@@ -1637,13 +1637,15 @@ bool Client::playback_info(const std::string &item_id, int64_t start_ticks, int 
     /* Dolby Vision profile 5 plays directly on both kinds: the GPU rebuilds it
      * from its RPU (src/dv_rpu.c). Emby used to be asked again for an encoded
      * video here. */
-    /* Jelly5-IPTV, JELLY5_LIVEREMUX_V6: a channel's remux copies the channel's own
-     * video, the bits its direct play brings, so it is asked for without the Maks
-     * kvalitet cap, as direct play is. With the cap a channel whose source says more
-     * than it (an M3U tuner's channel often says 20 Mbit/s, whatever it carries)
-     * came back as a 720p transcode: 5 of 15 remuxes asked for from 2026-11-29 on
-     * ("Transcode ContainerBitrateExceedsLimit", Cartoon Network HD and Boomerang),
-     * slower to start (6 to 12 s) and made on the server's processor. */
+    /* Jelly5-IPTV, JELLY5_LIVEREMUX_V6: a channel's remux is asked for to have the
+     * channel's own video copied, so it is asked for without the Maks kvalitet cap.
+     * With the cap a channel whose source says more than it (an M3U tuner's channel
+     * often says 20 Mbit/s, whatever it carries) came back as a 720p transcode: 5 of
+     * 15 remuxes asked for from 2026-11-29 on ("Transcode
+     * ContainerBitrateExceedsLimit", Cartoon Network HD and Boomerang), slower to
+     * start (6 to 12 s) and made on the server's processor. The cap still holds for
+     * a channel asked for without the remux (Pakk om på serveren: Av): the server
+     * then transcodes what is over it, as before. */
     if (channel && remux)
         max_bitrate = 0;
     const int64_t cap = max_bitrate > 0 ? max_bitrate : 200000000;
