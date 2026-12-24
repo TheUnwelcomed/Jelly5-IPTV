@@ -8,6 +8,9 @@
  * title to the PS5, pause, seek, skip and stop it, and show a message.
  * Commands queue here; the app takes them on its own thread (main loop, or
  * the player while something plays).
+ *
+ * Jelly5-IPTV, JELLY5_FRESH_V1: the same socket is where the server says that the
+ * library changed (app/fresh.h).
  */
 #pragma once
 
@@ -41,6 +44,10 @@ struct Command {
 /* Starts listening for this client's session (the last session's listener
  * stops). alive: false once the session has changed. */
 void start(jf::Client *client, std::function<bool()> alive);
+
+/* Counts up each time the library may have changed: the server said so, or the
+ * socket is back after it was down (what it said meanwhile is lost). */
+unsigned library_changes();
 
 /* Whether an item id from the server's socket looks like one: 32 hex digits
  * (dashes allowed), or Emby's digits. It goes into request paths that carry the

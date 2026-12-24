@@ -465,8 +465,12 @@ void Search::draw(double now, float dt)
 {
     m_now = now;
     if (m_pending && now - m_changed > 0.3) {
-        m_pending = false;
+        m_pending = m_stale = false;
         start_search();
+    } else if (m_stale && !m_pending && !m_in_results && !m_sheet.active()) {
+        m_stale = false;
+        if (!m_query.empty())   /* (the suggestions are any titles: they stay) */
+            start_search();
     }
     more_seerr();
     std::vector<jf::Item> items, seerr;

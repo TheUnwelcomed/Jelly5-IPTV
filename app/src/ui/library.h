@@ -52,7 +52,7 @@ public:
     /* Watched since it loaded: the loaded titles are asked again, in place, when the
      * grid is next shown (refresh_if_stale, also from activate). */
     void mark_stale() { m_stale = true; }
-    void refresh_if_stale();
+    bool refresh_if_stale();            /* false: not now, ask again */
     /* Around main's write of a change: a refresh waits until it is done. */
     static void write_started();
     static void write_done();
@@ -84,6 +84,7 @@ private:
         int jump_to = -1;           /* an A-Å jump that has landed: the index */
         std::string jump_letter;
         unsigned list_changes = 0;  /* bumped when titles leave the list or it is swapped in place */
+        unsigned swaps = 0;         /* bumped when it is swapped in place (refresh) */
         std::map<int, int> letter_counts;   /* the server's count before each letter, while these match: */
         unsigned letters_gen = ~0u, letters_changes = ~0u;
     };
@@ -121,6 +122,8 @@ private:
     bool m_warmed = false;              /* the first screen of posters asked for ahead */
     double m_preload_at = -100;         /* the last first-page request preload made */
     bool m_stale = false;               /* mark_stale: refreshed when next shown */
+    unsigned m_swaps = 0;               /* the list as last drawn, and the title that had the focus: */
+    std::string m_focus_id;
 
     int m_sort = 0;
     bool m_in_pills = false;

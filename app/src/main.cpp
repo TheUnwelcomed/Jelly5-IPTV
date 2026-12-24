@@ -13,6 +13,7 @@
 #include "jf/jf_http.h"
 #include "jf/jf_discovery.h"
 #include "app/accounts.h"
+#include "app/fresh.h"
 #include "app/livetv.h"
 #include "app/i18n.h"
 #include "app/perf.h"
@@ -487,6 +488,12 @@ std::string home_file(const jf::Client &c) { return home_file(c.user_id()); }
 
 /* The fresh rows are in (not only the saved ones): the tabs may load behind them. */
 std::atomic<bool> s_home_fresh{false};
+/* JELLY5_FRESH_V1 (app/fresh.h): when the rows last came from the server, by the wall clock
+ * (0: not yet); what they were (under s_state.lock); a reload that brought nothing. */
+std::atomic<time_t> s_rows_at{0};
+HomeRaw s_rows_were;
+std::atomic<bool> s_rows_failed{false};
+fresh::Clock s_fresh;   /* (the main thread's) */
 std::array<bool, 3> s_tabs_shown{};   /* Filmer, Serier, Musikk on the top bar (apply_views) */
 /* Only the newest load's answers are saved (loads overlap: a favourite toggled
  * twice, a return from playback). */
@@ -701,7 +708,8 @@ bool show_saved_home(jf::Client &c, unsigned session)
     return true;
 }
 
-void load_home(jf::Client &c, unsigned session, bool keep_hero = false)
+/* if_new: what came is shown only when it is not what is there already. */
+void load_home(jf::Client &c, unsigned session, bool keep_hero = false, bool if_new = false)
 {
     unsigned seq;
     {
@@ -710,6 +718,8 @@ void load_home(jf::Client &c, unsigned session, bool keep_hero = false)
             return;
         /* (taken under the lock with the check: a newer number is never an older session's) */
         seq = ++s_home_load_seq;
+        if (!if_new)
+            s_rows_were = HomeRaw();   /* to be shown whatever comes, also by a newer load that replaces this one */
         /* No hero yet to keep (a full load still on its way, which this one replaces):
          * this one brings it instead. */
         if (s_state.model.hero.empty())
@@ -803,6 +813,21 @@ void load_home(jf::Client &c, unsigned session, bool keep_hero = false)
                 keep(l.second, s.second);
     if (!fresh && !have_saved)
         evo_bt("jelly5: the home rows did not load");
+    if (if_new) {
+        std::lock_guard<std::mutex> g(s_state.lock);
+        if (session != s_session || seq != s_home_load_seq)
+            return;
+        if (!fresh) {
+            s_rows_failed = true;
+            return;
+        }
+        const HomeRaw &w = s_rows_were;
+        if (keep_hero && raw.resume == w.resume && raw.next == w.next && raw.favorites == w.favorites &&
+            raw.views == w.views && raw.sections == w.sections && raw.latest == w.latest) {
+            s_rows_at = time(nullptr);
+            return;
+        }
+    }
     std::vector<jf::Item> views;
     ui::HomeModel m = build_home(c, raw, std::move(hero), &views);
     if (fresh) {   /* (the server answered: the next start shows this) */
@@ -818,6 +843,11 @@ void load_home(jf::Client &c, unsigned session, bool keep_hero = false)
     s_state.views = std::move(views);
     s_model_version++;
     s_state.phase = Phase::Home;
+    if (fresh) {
+        s_rows_at = time(nullptr);
+        s_rows_were = std::move(raw);
+        s_rows_were.live.clear();
+    }
     s_home_fresh = fresh || !have_saved;
     startup_mark("home rows");
     s_state.message.clear();
@@ -1614,7 +1644,10 @@ void reset_screens()
     s_settings.reset(new ui::SettingsScreen(*s_client));
     s_tab = s_nav_tab = ui::Nav::Home;
     s_nav_focus = false;
+    s_fresh.start(now_s(), remote::library_changes());
     std::lock_guard<std::mutex> g(s_state.lock);
+    s_rows_at = 0;
+    s_rows_were = HomeRaw();
     s_state.model = ui::HomeModel();
     s_state.views.clear();
     s_home_version = ~0u;
@@ -1778,7 +1811,43 @@ void open_tab(int tab)
     }
     if (tab == ui::Nav::Discover)
         refresh_discover(300);   /* where titles stand moves: fresh after five minutes */
+    else if (tab != ui::Nav::Settings)
+        s_fresh.tab_opened(now_s(), time(nullptr), s_rows_at);
     screen_for(tab)->activate();
+}
+
+/* What came into the library while the app is open (JELLY5_FRESH_V1; app/fresh.h says when):
+ * the home rows, the grids and the search's results are asked for again and swapped in where
+ * they are, what has the focus keeps it. Each pass of the main loop; true: frames are wanted,
+ * so what comes is seen. */
+bool keep_fresh()
+{
+    static bool s_grid_waits = false;
+    static double s_frames_until = 0;
+    const double now = now_s();
+    ui::Screen *top = s_stack.empty() ? screen_for(s_tab) : s_stack.back().get();
+    if (s_rows_failed.exchange(false))
+        s_fresh.again(now);
+    if (s_fresh.ask(now, time(nullptr), remote::library_changes(), s_rows_at,
+                    !s_saver.on() && s_client->unreachable_streak() == 0)) {
+        const bool said = s_fresh.take_changed();
+        evo_bt("jelly5: asking for what is new (%s)", said ? "the library changed" : "the rows are old");
+        jf::Client *c = s_client;
+        const unsigned session = s_session;
+        if (!jelly5::spawn([c, session] { load_home(*c, session, true, true); }))
+            s_fresh.again(now);
+        for_each_library([](ui::Library *lib) { lib->mark_stale(); });   /* when next shown; */
+        s_grid_waits = true;                                             /* the one on the screen now */
+        s_search->library_changed();
+        if (auto *page = said ? dynamic_cast<ui::Detail *>(top) : nullptr)
+            page->activate();   /* (its episodes) */
+        s_frames_until = now + 6;
+    }
+    if (s_grid_waits) {
+        auto *lib = dynamic_cast<ui::Library *>(top);
+        s_grid_waits = lib && !lib->refresh_if_stale();
+    }
+    return now < s_frames_until;
 }
 
 /* Finds what a phone's Play (or an Instant Mix: PlayInstantMix) asks for on a worker -
@@ -2945,6 +3014,8 @@ int main()
             const bool again = failed && seerr_service::snapshot().state == seerr_service::State::Ready;
             refresh_discover(again ? 0 : 1e9, again);
         }
+        if (phase == Phase::Home && s_home_version == s_model_version && keep_fresh())
+            animating = true;
         const time_t minute = time(nullptr) / 60;
         const bool changed = in.pressed || phase != last_phase || s_model_version != last_model ||
                              gate.kind != Gate::None || seerr_moved || s_discover_version != last_discover ||

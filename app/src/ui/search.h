@@ -37,6 +37,8 @@ public:
     bool animating() const override { return m_animating; }   /* (the caret blinks while the keyboard has the focus) */
     float nav_alpha() const override { return 1.f - m_sheet.visibility(); }
     bool modal() const override { return m_sheet.active(); }
+    /* JELLY5_FRESH_V1: the results are asked for again, once the viewer is not among them. */
+    void library_changed() { m_stale = true; }
 
 private:
     struct Data {
@@ -81,7 +83,7 @@ private:
     std::string m_query;
     std::string m_shown, m_shown_for;   /* the query line as drawn (its end, when it is long), for m_query */
     double m_changed = 0, m_now = 0;
-    bool m_pending = false, m_suggested = false;
+    bool m_pending = false, m_suggested = false, m_stale = false;
     bool m_animating = true;
     std::string m_seerr_retried;        /* the query Seerr was asked again for, once it came up */
 

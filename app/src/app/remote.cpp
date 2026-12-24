@@ -28,6 +28,7 @@ namespace {
 std::mutex s_lock;
 std::deque<Command> s_queue;
 std::atomic<unsigned> s_generation{0};
+std::atomic<unsigned> s_library{0};   /* library_changes() */
 
 std::string str(const cJSON *o, const char *k)
 {
@@ -48,7 +49,7 @@ void push(const Command &c)
         s_queue.push_back(c);
 }
 
-/* One message from the server: Play, Playstate or GeneralCommand. */
+/* One message from the server: Play, Playstate, GeneralCommand, or that the library changed. */
 void handle(const std::string &text)
 {
     cJSON *j = cJSON_Parse(text.c_str());
@@ -94,6 +95,13 @@ void handle(const std::string &text)
         else if (cmd == "FastForward") c.kind = Command::FastForward;
         else have = false;
         c.seek_ticks = num(d, "SeekPositionTicks");
+    } else if (type == "LibraryChanged") {   /* JELLY5_FRESH_V1 */
+        const auto n = [d](const char *k) { return cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(d, k)); };
+        const int added = n("ItemsAdded"), gone = n("ItemsRemoved"), updated = n("ItemsUpdated");
+        if (added + gone + updated + n("FoldersAddedTo") + n("FoldersRemovedFrom") > 0) {
+            evo_bt("remote: the library changed: %d added, %d gone, %d updated", added, gone, updated);
+            s_library++;
+        }
     } else if (type == "SyncPlayGroupUpdate") {
         syncplay::on_group_update(d);
     } else if (type == "SyncPlayCommand") {
@@ -116,6 +124,7 @@ void run(jf::Client *client, std::function<bool()> alive, unsigned gen)
 {
     auto current = [&] { return gen == s_generation && alive(); };
     int backoff = 2;
+    bool was_open = false;
     while (current()) {
         jf::WebSocket ws;
         std::string err;
@@ -127,6 +136,9 @@ void run(jf::Client *client, std::function<bool()> alive, unsigned gen)
             continue;
         }
         backoff = 2;
+        if (was_open)
+            s_library++;   /* what it said while the socket was down is lost */
+        was_open = true;
         client->post_capabilities();
         evo_bt("remote: listening");
         int keepalive = 30;
@@ -169,6 +181,8 @@ void start(jf::Client *client, std::function<bool()> alive)
     if (!jelly5::spawn([client, alive, gen] { run(client, alive, gen); }))
         evo_bt("remote: no thread for the socket");
 }
+
+unsigned library_changes() { return s_library; }
 
 bool is_item_id(const std::string &id)
 {

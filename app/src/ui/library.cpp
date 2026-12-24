@@ -212,10 +212,11 @@ void Library::apply(const UserDataChange &c)
         m_stale = true;
 }
 
-void Library::refresh_if_stale()
+bool Library::refresh_if_stale()
 {
     if (m_stale && refresh())
         m_stale = false;   /* (a page on its way: the next time it is shown) */
+    return !m_stale;
 }
 
 /* A mark being written to the server (main's Action::Changed): a refresh waits
@@ -260,6 +261,7 @@ bool Library::refresh()
         d->items = std::move(page.items);
         d->total = d->items.empty() ? 0 : std::max(page.total, (int)d->items.size());
         d->list_changes++;
+        d->swaps++;
     });
     if (!started) {
         std::lock_guard<std::mutex> g(d->lock);
@@ -708,6 +710,23 @@ void Library::draw(double now, float dt)
             m_data->jump_to = -1;
         }
         items = m_data->items;
+        if (m_swaps != m_data->swaps) {
+            m_swaps = m_data->swaps;
+            /* JELLY5_FRESH_V1: titles came or went before the focused one: the focus stays on it
+             * and the grid where it was on the screen. At the top the first row stays instead,
+             * with what is new in it. */
+            if (!m_focus_id.empty() && !(m_index < (int)items.size() && items[m_index].id == m_focus_id))
+                for (int i = 0; i < (int)items.size(); i++)
+                    if (items[i].id == m_focus_id) {
+                        const int rows = i / kCols - m_index / kCols;
+                        if (m_index >= kCols || rows == 0) {
+                            m_index = i;
+                            if (i >= kCols)
+                                m_scroll.value += (float)rows * (square() ? 360.f : kRowPitch);
+                        }
+                        break;
+                    }
+        }
         total = m_data->total;
         loading = m_data->loading;
     }
@@ -715,6 +734,7 @@ void Library::draw(double now, float dt)
         m_animating = true;
     m_index = std::min(m_index, std::max(0, (int)items.size() - 1));
     const jf::Item *focused = (!m_in_pills && m_index < (int)items.size()) ? &items[m_index] : nullptr;
+    m_focus_id = focused ? focused->id : std::string();
     if (focused)
         m_ambient.set(focused->backdrop_blurhash.empty() ? focused->primary_blurhash : focused->backdrop_blurhash, now);
     else if (!items.empty())
