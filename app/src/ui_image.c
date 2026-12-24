@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui_image.h"
+#include "keep_http.h"
 
 #include "evo_boot_trace.h"
 
@@ -524,6 +525,19 @@ static uint8_t *fetch(const char *url, size_t *len)
 
 static uint8_t *fetch_network(const char *url, size_t *len)
 {
+    /* JELLY5_KEEPALIVE_V1: over a connection that is there already, when one is. */
+    keep_http_answer a;
+    const int kept = keep_http("GET", url, "User-Agent: Mozilla/5.0 (PlayStation 5) NuvioPS5\r\n", NULL, 0, 10000, MAX_FETCH, &a);
+    if (kept != KEEP_HTTP_NOT_HERE) {
+        uint8_t *const got_it = kept == KEEP_HTTP_DONE && a.status >= 200 && a.status < 300 ? a.body : NULL;
+        *len = got_it ? a.len : 0;
+        if (got_it)
+            a.body = NULL;             /* (the caller's) */
+        keep_http_free(&a);
+        return got_it;
+    }
+    keep_http_free(&a);
+
     AVIOContext *io = NULL;
     AVDictionary *opts = NULL;
     uint8_t *buf = NULL;
@@ -666,9 +680,10 @@ static int request(const char *url, int max_w, int max_h, int blur, int ahead)
     if (!url || !*url || strlen(url) >= sizeof s_slots[0].url)
         return -1;
     pthread_mutex_lock(&s_lock);
-    /* Jelly5: four fetch/decode workers (the server's first resize of an
-     * image takes ~1 s, so one worker made a row of art arrive one by one). */
-    while (s_worker < 4) {
+    /* Jelly5: six fetch/decode workers (the server's first resize of an
+     * image takes ~1 s, so one worker made a row of art arrive one by one;
+     * four until JELLY5_KEEPALIVE_V1: another one costs no connection now). */
+    while (s_worker < 6) {
         pthread_t t;
         if (pthread_create(&t, NULL, worker, NULL) != 0)
             break;
