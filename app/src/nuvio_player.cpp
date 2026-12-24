@@ -42,6 +42,7 @@
 #include "evo_agc_runtime.h"
 #include "evo_boot_log.h"
 #include "evo_boot_trace.h"
+#include "evo_file_io.h"
 #include "evo_playback.h"
 #include "evo_stream_io.h"
 #include "evo_subsync.h"
@@ -78,6 +79,8 @@ extern char nuvio_stream_headers[4096];
 extern char nuvio_stream_user_agent[512];
 extern "C" int nuvio_stream_live;   /* evo_stream_io: a live channel's open options */
 extern "C" int nuvio_stream_live_deep;   /* ...and its first open's (JELLY5_LIVEDEEP_V1) */
+extern "C" int64_t nuvio_stream_bitrate;   /* JELLY5_MANYCONN_V1: what the file plays at, bits/s... */
+extern "C" int nuvio_stream_many;          /* ...and whether several connections may read it */
 /* Which EVO screen is up. The engine's decode, audio and subtitle threads
  * park unless it is the player (2): EVO's screen manager set it on entering
  * its player screen, and nothing else does. */
@@ -447,6 +450,8 @@ struct Session {
         double vq_empty_since = 0;        /* underrun watch */
     int rebuffers = 0;
     double last_rebuffer_at = -1e9;
+    double net_at = 0, net_mbps = 0;  /* JELLY5_MANYCONN_V1: what the file's connections bring (net_watch) */
+    int64_t net_bytes = 0;
     int drop_retries = 0;             /* the stream broke off early: reopen attempts so far */
     double retry_at = 0, drop_pos = 0, playing_since = 0;
     int64_t last_pts = INT64_MIN;
@@ -567,6 +572,10 @@ std::vector<std::pair<std::string, std::string>> playback_stats(const Session &s
     std::snprintf(b, sizeof b, T("video %d  \xC2\xB7  lyd %d pakker"), vq, aq);
     v.push_back({T("Køer"), b});
     v.push_back({T("Rebuffringer"), std::to_string(s.rebuffers)});
+    if (const int n = evo_file_io_conns()) {   /* JELLY5_MANYCONN_V1 */
+        std::snprintf(b, sizeof b, "  \xC2\xB7  %.0f Mbps", s.net_mbps);
+        v.push_back({T("Nettverk"), TN(n, "%d tilkobling", "%d tilkoblinger") + b});
+    }
 
     if (video_stream_index >= 0 && video_stream_index < (int)play_fmt->nb_streams) {
         const AVStream *vs = play_fmt->streams[video_stream_index];
@@ -864,6 +873,31 @@ static void restore_subtitles(Session &s)
     }
 }
 
+/* JELLY5_MANYCONN_V1: the opens go by what the file plays at, and by whether it may be
+ * read over several connections (evo_stream_io.c). */
+void start_open(Session &s)
+{
+    const int i = s.req.source_index;
+    nuvio_stream_bitrate = i >= 0 && i < (int)s.req.sources.size() ? s.req.sources[i].bitrate : 0;
+    nuvio_stream_many = settings::get().local.many_connections ? 1 : 0;
+    s.net_at = s.net_mbps = 0;
+    start_job(s.job);
+}
+
+/* What the file's connections bring, for the panel and the log: looked at once a second. */
+void net_watch(Session &s, double now)
+{
+    if (now - s.net_at < 1.0)
+        return;
+    const int64_t bytes = evo_file_io_bytes();
+    if (s.net_at > 0 && bytes >= s.net_bytes) {
+        const double mbps = (double)(bytes - s.net_bytes) * 8.0 / (now - s.net_at) / 1e6;
+        s.net_mbps = s.net_mbps > 0 ? s.net_mbps * 0.6 + mbps * 0.4 : mbps;
+    }
+    s.net_bytes = bytes;
+    s.net_at = now;
+}
+
 /* Open source `index` of the request at `at` seconds, on the worker thread. */
 void open_source(Session &s, int index, double at)
 {
@@ -898,7 +932,7 @@ void open_source(Session &s, int index, double at)
     s.job.at = at;
     s.open_started = now_s();
     s_osd.begin(&s.req, s.open_started);
-    start_job(s.job);
+    start_open(s);
     evo_bt("nuvio: opening source %d at %.1f s", index, at);
 }
 
@@ -1203,7 +1237,7 @@ static void reopen_at(Session &s, double at)
     s.wd_frames = -1;
     s.sw_asked = false;
     s_osd.begin(&s.req, s.open_started, true);
-    start_job(s.job);
+    start_open(s);
 }
 
 static void reopen_software(Session &s, const char *why)
@@ -1432,7 +1466,7 @@ extern "C" void nuvio_player_run(const char *json)
     s.job.src.provider = "nuvio";   /* a network stream: no local resume file */
     s.job.at = s.req.start_position;
     evo_bt("nuvio: open '%s' at %.1f s", s.req.header_title().c_str(), s.req.start_position);
-    start_job(s.job);
+    start_open(s);
 
     double last_report = 0, last_diag = 0, last_auto = 0;
     unsigned overlay_frames = 0;
@@ -1584,6 +1618,7 @@ extern "C" void nuvio_player_run(const char *json)
             int vq = 0, aq = 0, ab = 0;
             evo_pb_queue_depth(&vq, &aq, &ab);
             s.st.buffered = s.st.position + evo_demux_buffered_s();
+            net_watch(s, now);
             sync_poll(s, now);
             sync_scale_follow(s);
             s.st.sync_running = evo_subsync_running() != 0;
@@ -1943,7 +1978,7 @@ extern "C" void nuvio_player_run(const char *json)
             /* JELLY5_AVDIAG_V1: utc= is the console's wall clock (epoch seconds) so the line can be
              * put next to the server's logs; av= is the picture minus the sound as the gate reads
              * them (evo_pb_av_s) - a constant other than ~0 is the offset the viewer sees. */
-            evo_bt("nuvio: utc=%lld pos=%.1f/%.1f paused=%d buffering=%d vq=%d aq=%d ab=%d buf=%.1fs demux=%d eof=%d ringfb=%lu vpk=%d vfr=%d ctl=%u/%d vclk=%.2f aclk=%.2f av=%+.2f clkshift=%+.2f rebuffers=%d retries=%d lateskip=%lld%s",
+            evo_bt("nuvio: utc=%lld pos=%.1f/%.1f paused=%d buffering=%d vq=%d aq=%d ab=%d buf=%.1fs demux=%d eof=%d ringfb=%lu vpk=%d vfr=%d ctl=%u/%d vclk=%.2f aclk=%.2f av=%+.2f clkshift=%+.2f rebuffers=%d retries=%d lateskip=%lld%s net=%d/%.1f",
                    (long long)std::time(nullptr),
                    s.st.position, s.st.duration, (int)s.st.paused, (int)s.st.buffering, vq, aq, ab,
                    evo_demux_buffered_s(), evo_demux_state, evo_pb_is_eof(),
@@ -1952,7 +1987,7 @@ extern "C" void nuvio_player_run(const char *json)
                    evo_pb_video_clock_s(), evo_pb_audio_clock_s(),
                    evo_pb_av_s(), evo_pb_audio_clock_shift_s(),
                    s.rebuffers, s.drop_retries, (long long)evo_pb_video_late_skips(),   /* JELLY5_AVLATE_V1 */
-                   evo_pb_late_skip_off() ? "(off)" : "");
+                   evo_pb_late_skip_off() ? "(off)" : "", evo_file_io_conns(), s.net_mbps);   /* JELLY5_MANYCONN_V1 */
             evo_log_alloc_state("play");
         }
 #else

@@ -93,7 +93,8 @@ int evo_stream_io_open(const char *path,
                        evo_stream_io_ctx_t **out_io_ctx);
 
 /**
- * Close stream I/O context and release buffers.
+ * Close stream I/O context and release buffers. After avformat_close_input: the file
+ * may be read through this context until then (evo_file_io.h).
  */
 void evo_stream_io_close(evo_stream_io_ctx_t *io_ctx);
 

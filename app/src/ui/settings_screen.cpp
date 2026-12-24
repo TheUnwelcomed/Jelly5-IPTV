@@ -110,6 +110,7 @@ const char *label_of(int row)
                                          T("Filmer med flere versjoner"),
                                          T("Oppskalering"),
                                          T("Buffer"),
+                                         T("Flere tilkoblinger"),
                                          T("Foretrukket lydspråk"),
                                          T("Undertekster"),
                                          T("Undertekstspråk"),
@@ -245,6 +246,7 @@ std::string SettingsScreen::value(Row r) const
     case Buffer:
         return s.local.buffer_s < 60 ? std::to_string(s.local.buffer_s) + " s"
                                      : std::to_string(s.local.buffer_s / 60) + " min";
+    case Connections: return s.local.many_connections ? T("Automatisk") : T("Av");   /* Jelly5-IPTV, JELLY5_MANYCONN_V1 */
     case LiveRemux:   /* Jelly5-IPTV: off, when a channel keeps reconnecting, always */
         return s.local.live_remux_mode == 1 ? T("Automatisk") : s.local.live_remux_mode == 2 ? T("Alltid") : T("Av");
     case LiveHold:   /* Jelly5-IPTV, JELLY5_LIVEHOLD_V1: how much of a channel is held before it starts */
@@ -389,6 +391,10 @@ void SettingsScreen::change(Row r, int dir)
         settings::set_local(s.local);
         break;
     }
+    case Connections:   /* Jelly5-IPTV: Automatisk, Av (from the next playback) */
+        s.local.many_connections = !s.local.many_connections;
+        settings::set_local(s.local);
+        break;
     case LiveRemux:   /* Jelly5-IPTV: Av, Automatisk, Alltid (from the next channel) */
         s.local.live_remux_mode = cycle(s.local.live_remux_mode, 3);
         settings::set_local(s.local);
@@ -644,6 +650,7 @@ void SettingsScreen::draw(double, float dt)
     std::vector<const char *> notes = {
         T("Lyd, undertekster og autoavspilling lagres på kontoen din på serveren og gjelder i alle appene du bruker med den."),
         T("Oppskalering gjør video med lavere oppløsning enn TV-en skarpere (ikke HDR). AI er laget for animasjon."),
+        T("Flere tilkoblinger: en film med høy bitrate hentes over inntil seks tilkoblinger når én er for treg, som når serveren står langt unna. Ellers brukes én."),   /* Jelly5-IPTV, JELLY5_MANYCONN_V1 */
         T("Pakk om på serveren: Automatisk spiller kanalen direkte og går over til serverens HLS (uten ny koding) når den kobler til på nytt gang på gang. Alltid går rett dit. Klarer ikke serveren det, spilles kanalen direkte."),   /* Jelly5-IPTV */
         T("Direkte-TV-buffer: kanalen starter når så mye er hentet og holder seg så langt bak direkte, som på en telefon, så pauser i signalet ikke stopper den. Kanalbyttet venter høyst halvparten så lenge (minst 8 s)."),   /* Jelly5-IPTV, JELLY5_LIVEHOLD_V1 */
         T("Hopp over sene bilder styrer også de andre direkte-TV-rettelsene: kuttet etter en gjentilkobling, ventetiden når kanalen stopper opp, vakten over maskinvaredekoderen og lyden og bufferen ved bufring."),

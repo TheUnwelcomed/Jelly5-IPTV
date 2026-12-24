@@ -616,6 +616,7 @@ std::string request_json(jf::Client &c, const jf::Item &it, const jf::Playback &
                                   : v.play_method == "DirectStream" ? "Direktestr\xC3\xB8m" : "Transkodet av serveren"));
         cJSON_AddStringToObject(src, "addon", "Jellyfin");
         cJSON_AddStringToObject(src, "url", v.url.c_str());
+        cJSON_AddNumberToObject(src, "bitrate", (double)v.bitrate);
         if (v.play_method == "DirectPlay") {
             /* Subtitle auto-sync: each audio track the server gives alone, and each embedded
              * text track as a file, by its place in the file (the player's stream index). */

@@ -25,6 +25,7 @@ struct NuvioSource {
     /* Jelly5: subtitle auto-sync's server sources by the file's stream index: an audio
      * track alone, an embedded text track as a file (jf::Client::sync_audio_url ...). */
     std::map<int, std::string> sync_audio, sync_subtitles;
+    int64_t bitrate = 0;          /* Jelly5-IPTV, JELLY5_MANYCONN_V1: what the file plays at (bits/s), 0 not known */
 };
 
 struct NuvioEpisode {

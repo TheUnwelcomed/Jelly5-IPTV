@@ -8,6 +8,7 @@
 #include "evo_direct_mem.h"
 #include "evo_boot_trace.h"
 #include "evo_live_outage.h"   /* JELLY5_LIVEOUTAGE_V1 */
+#include "evo_file_io.h"       /* JELLY5_MANYCONN_V1 */
 
 #ifdef EVO_APP_MODULE
 extern void pp_stage_bc(const char *stage_id, const char *detail);
@@ -55,8 +56,9 @@ struct evo_stream_io_ctx {
      * See evo_stream_io_set_deadline() in the header for why this exists. */
     double  deadline_at;
     int     deadline_hit;
-    volatile int aborted;      /* evo_stream_io_abort: fail every blocking call */
+    int     aborted;           /* evo_stream_io_abort: fail every blocking call (atomic: another thread's) */
     evo_live_outage outage;    /* JELLY5_LIVEOUTAGE_V1: the server's outage being waited out */
+    evo_file_io *file;         /* JELLY5_MANYCONN_V1: reads the file, or NULL (FFmpeg does itself) */
 };
 
 static double sio_now_seconds(void)
@@ -75,7 +77,7 @@ static double sio_now_seconds(void)
 static int sio_interrupt_cb(void *opaque)
 {
     evo_stream_io_ctx_t *ctx = (evo_stream_io_ctx_t *)opaque;
-    if (ctx && ctx->aborted)
+    if (ctx && __atomic_load_n(&ctx->aborted, __ATOMIC_RELAXED))
         return 1;
     if (!ctx || ctx->deadline_at <= 0.0)
         return 0;
@@ -93,7 +95,7 @@ static int sio_interrupt_cb(void *opaque)
 void evo_stream_io_abort(evo_stream_io_ctx_t *ctx)
 {
     if (ctx)
-        ctx->aborted = 1;
+        __atomic_store_n(&ctx->aborted, 1, __ATOMIC_RELAXED);
 }
 
 void evo_stream_io_set_deadline(evo_stream_io_ctx_t *ctx, double seconds)
@@ -220,6 +222,11 @@ int nuvio_stream_live;
 /* JELLY5_LIVEDEEP_V1: 1 for the first open of a live channel's play, 0 for a reopen
  * (the player sets it before each open; see evo_stream_io_apply_network_options). */
 int nuvio_stream_live_deep;
+/* JELLY5_MANYCONN_V1: what the file plays at (bits/s, the server's figure; 0 not known),
+ * and whether it may be read over several connections (Settings, Avspilling, Flere
+ * tilkoblinger). The player sets both before each open. */
+int64_t nuvio_stream_bitrate;
+int nuvio_stream_many;
 /* evo_playback.c: 1 when the live fixes do not act on this stream (Settings,
  * Direkte-TV, Hopp over sene bilder); set before the open. */
 int evo_pb_late_skip_off(void);
@@ -515,6 +522,25 @@ void evo_stream_io_apply_network_options(AVDictionary **opts, const char *url)
     av_dict_set(opts, "extension_picky", "0", 0);
 }
 
+/* JELLY5_MANYCONN_V1: a file of a high bitrate is opened here, and FFmpeg reads it
+ * through evo_file_io.c. 0: go on with avformat_open_input, which opens `path` itself
+ * when there is no fmt->pb. */
+static int sio_file_open(evo_stream_io_ctx_t *ctx, AVFormatContext *fmt, const char *path)
+{
+    int rc = 0;
+#ifdef NUVIO_APP
+    if (!nuvio_stream_many || nuvio_stream_live || !evo_file_io_wanted(path, nuvio_stream_bitrate))
+        return 0;
+    ctx->file = evo_file_io_open(path, nuvio_stream_bitrate, nuvio_stream_headers, nuvio_stream_user_agent,
+                                 &fmt->interrupt_callback, &rc);
+    if (ctx->file)
+        fmt->pb = evo_file_io_pb(ctx->file);
+#else
+    (void)ctx; (void)fmt; (void)path;
+#endif
+    return rc;
+}
+
 int evo_stream_io_open(const char *path,
                        AVFormatContext **out_fmt_ctx,
                        const evo_stream_io_config_t *cfg,
@@ -617,7 +643,11 @@ int evo_stream_io_open(const char *path,
                                         ? EVO_STREAM_IO_NET_OPEN_DEADLINE_SEC
                                         : EVO_STREAM_IO_OPEN_DEADLINE_SEC);
 
-    int rc = avformat_open_input(&fmt, path, NULL, &opts);
+    int rc = sio_file_open(ctx, fmt, path);   /* JELLY5_MANYCONN_V1 */
+    if (rc < 0)
+        avformat_free_context(fmt);
+    else
+        rc = avformat_open_input(&fmt, path, NULL, &opts);
     /* avformat_open_input frees and NULLs *fmt on failure, including on an
      * interrupted open, so there is nothing left to clean up here. */
     evo_stream_io_set_deadline(ctx, 0.0);
@@ -628,7 +658,7 @@ int evo_stream_io_open(const char *path,
     av_dict_free(&opts);
 
     if (rc < 0) {
-        evo_direct_mem_free(ctx);
+        evo_stream_io_close(ctx);
         return rc;
     }
 
@@ -640,5 +670,6 @@ int evo_stream_io_open(const char *path,
 void evo_stream_io_close(evo_stream_io_ctx_t *ctx)
 {
     if (!ctx) return;
+    evo_file_io_close(ctx->file);
     evo_direct_mem_free(ctx);
 }

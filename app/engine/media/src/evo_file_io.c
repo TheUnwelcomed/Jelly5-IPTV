@@ -1,0 +1,376 @@
+/*
+ * Jelly5 — Jellyfin for PS5
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * JELLY5_MANYCONN_V1: evo_file_io.h has the why and the rules.
+ */
+#include "evo_file_io.h"
+#include "evo_boot_trace.h"
+#include "evo_range_io.h"
+#include "evo_stream_io.h"
+
+#include <libavutil/avstring.h>
+#include <libavutil/dict.h>
+#include <libavutil/error.h>
+#include <libavutil/mem.h>
+#include <libavutil/opt.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+
+#define FILE_BUFFER      (128 * 1024)
+#define FILE_METER_S     1.0               /* a look at the one connection... */
+#define FILE_METER_LOW_S 3.0               /* ...a longer one for a file it may well be enough for */
+#define FILE_LOW_BITRATE 25000000
+#define FILE_NEAR        (8 * 1024 * 1024) /* a seek this short is a part of reading on (MP4) */
+#define FILE_LEAD        2.25              /* the several begin where the one will be when it has taken this many
+                                            * times as long as it took to open: opening, and TCP's slow start */
+#define FILE_LEAD_MIN    (256 * 1024)
+#define FILE_LEAD_MAX    (8 * 1024 * 1024)
+#define FILE_HELD        (256 * 1024)      /* they take over once they hold so much at the reader's place... */
+#define FILE_LATE_S      12.0              /* ...and are given up when they have not by then */
+#define FILE_AGAIN_S     30.0              /* the several failed: not again before this */
+#define FILE_FAILS       3                 /* ...and after so many, not at all */
+
+struct evo_file_io {
+    char           *url, *headers, *user_agent;
+    AVIOInterruptCB cb;
+    int64_t         size, bitrate;
+    AVIOContext    *pb;       /* the demuxer's */
+    AVIOContext    *one;      /* FFmpeg's connection; NULL once the several have taken over */
+    evo_range_io   *many;     /* with `one` still there: on their way */
+    int64_t         pos;      /* the next byte for pb */
+
+    double  open_s;           /* how long `one` took to open */
+    double  meter_since, meter_waited;   /* the look at `one`... */
+    int64_t meter_bytes;
+    double  half_at;          /* ...and at the second half of it alone, past TCP's slow start */
+    int64_t half_bytes;
+    double  many_since;       /* when the several were started, or sent elsewhere before they took over */
+    int64_t many_lead;        /* how far ahead of the one */
+    double  many_after;       /* no several before this time */
+    int     many_fails;       /* FILE_FAILS: never for this file */
+
+    double  told_at;          /* the panel's numbers */
+};
+
+static int     s_conns;
+static int64_t s_bytes;
+
+int evo_file_io_conns(void) { return __atomic_load_n(&s_conns, __ATOMIC_RELAXED); }
+int64_t evo_file_io_bytes(void) { return __atomic_load_n(&s_bytes, __ATOMIC_RELAXED); }
+
+static double now_s(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0.0;
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+int evo_file_io_wanted(const char *url, int64_t bitrate)
+{
+    return url && bitrate >= EVO_FILE_IO_MIN_BITRATE &&
+           (strncasecmp(url, "http://", 7) == 0 || strncasecmp(url, "https://", 8) == 0) &&
+           strstr(url, "static=true") && !evo_stream_io_url_is_playlist(url) &&
+           !strstr(url, "liveStreamId=") && !strstr(url, "LiveStreamId=");
+}
+
+static int stopped(void *opaque)
+{
+    const evo_file_io *f = opaque;
+    return f->cb.callback && f->cb.callback(f->cb.opaque);
+}
+
+static void meter_reset(evo_file_io *f)
+{
+    f->meter_since = f->meter_waited = f->half_at = 0.0;
+    f->meter_bytes = f->half_bytes = 0;
+}
+
+/* --- the one connection -------------------------------------------------------- */
+
+static int one_open(evo_file_io *f, int64_t at)
+{
+    AVDictionary *o = NULL;
+    evo_stream_io_apply_network_options(&o, f->url);
+    if (at > 0)
+        av_dict_set_int(&o, "offset", at, 0);
+    AVIOContext *one = NULL;
+    const double t = now_s();
+    const int rc = avio_open2(&one, f->url, AVIO_FLAG_READ, &f->cb, &o);
+    av_dict_free(&o);
+    if (rc < 0)
+        return rc;
+    f->open_s = now_s() - t;
+    one->pos = at;   /* (http began there; the context thinks it is at 0) */
+    f->one = one;
+    f->pos = at;
+    meter_reset(f);
+    __atomic_store_n(&s_conns, 1, __ATOMIC_RELAXED);
+    return 0;
+}
+
+static void one_close(evo_file_io *f)
+{
+    if (f->one)
+        avio_closep(&f->one);
+}
+
+/* --- the several --------------------------------------------------------------- */
+
+static void many_close(evo_file_io *f)
+{
+    evo_range_close(f->many);
+    f->many = NULL;
+    f->told_at = 0.0;
+}
+
+/* They failed: `one` goes on, or is opened again by the caller. */
+static void many_lost(evo_file_io *f)
+{
+    const int refused = evo_range_refused(f->many);
+    f->many_fails = refused ? FILE_FAILS : f->many_fails + 1;
+    f->many_after = now_s() + FILE_AGAIN_S;
+    evo_bt("nuvio: net: several connections failed at byte %lld of %lld (%s) - on over one%s", (long long)f->pos,
+           (long long)f->size, evo_range_why(f->many), f->many_fails >= FILE_FAILS ? ", for the rest of this file" : "");
+    many_close(f);
+    meter_reset(f);
+}
+
+/* `one` brings `rate` bits/s, which is too little: the several start a little ahead. */
+static void many_start(evo_file_io *f, double rate)
+{
+    int64_t lead = (int64_t)(rate / 8.0 * FILE_LEAD * f->open_s);
+    lead = lead < FILE_LEAD_MIN ? FILE_LEAD_MIN : lead > FILE_LEAD_MAX ? FILE_LEAD_MAX : lead;
+    const int64_t from = f->pos + lead;
+    if (from >= f->size)
+        return;   /* the end of the file: one does for that */
+    /* Where FFmpeg was sent on to, if it was: the several follow no redirect. */
+    uint8_t *location = NULL;
+    if (av_opt_get(f->one, "location", AV_OPT_SEARCH_CHILDREN, &location) < 0)
+        location = NULL;
+    const evo_range_config cfg = {location ? (const char *)location : f->url, f->headers, f->user_agent,
+                                  f->size, f->bitrate, stopped, f};
+    f->many = evo_range_open(&cfg, from);
+    av_free(location);
+    if (!f->many) {
+        f->many_fails = FILE_FAILS;
+        evo_bt("nuvio: net: one connection brings %.1f Mbit/s, a file of %.1f - and several could not be started",
+               rate / 1e6, (double)f->bitrate / 1e6);
+        return;
+    }
+    f->many_since = now_s();
+    f->many_lead = lead;
+    evo_bt("nuvio: net: one connection brings %.1f Mbit/s, too slow for a file of %.1f - on over %d from byte %lld of %lld",
+           rate / 1e6, (double)f->bitrate / 1e6, evo_range_first_conns(f->bitrate), (long long)from, (long long)f->size);
+}
+
+/* `n` more bytes came over `one`, `waited` s after they were asked for. */
+static void meter(evo_file_io *f, int n, double waited)
+{
+    const double t = now_s();
+    if (f->meter_since <= 0.0)
+        f->meter_since = t - waited;
+    f->meter_waited += waited;
+    f->meter_bytes += n;
+    const double took = t - f->meter_since, look = f->bitrate >= FILE_LOW_BITRATE ? FILE_METER_S : FILE_METER_LOW_S;
+    if (took < look) {
+        if (f->half_at <= 0.0 && took >= look / 2.0) {
+            f->half_at = t;
+            f->half_bytes = f->meter_bytes;
+        }
+        return;
+    }
+    double rate = (double)f->meter_bytes * 8.0 / took;
+    if (f->half_at > 0.0 && t - f->half_at > look / 4.0) {
+        const double late = (double)(f->meter_bytes - f->half_bytes) * 8.0 / (t - f->half_at);
+        rate = late > rate ? late : rate;
+    }
+    if (f->meter_waited > took / 2.0 && rate < 2.0 * (double)f->bitrate && !f->many && f->many_fails < FILE_FAILS &&
+        t >= f->many_after)
+        many_start(f, rate);
+    meter_reset(f);
+}
+
+/* --- pb's callbacks (the demuxer's thread) --------------------------------------- */
+
+static int given(evo_file_io *f, int n)
+{
+    f->pos += n;
+    __atomic_fetch_add(&s_bytes, n, __ATOMIC_RELAXED);
+    return n;
+}
+
+static int file_read(void *opaque, uint8_t *buf, int size)
+{
+    evo_file_io *f = opaque;
+    for (;;) {
+        if (f->pos >= f->size)
+            return AVERROR_EOF;
+        if (f->many && f->one) {   /* the several are on their way */
+            const int held = evo_range_follow(f->many, f->pos);
+            if (held >= FILE_HELD) {
+                evo_range_seek(f->many, f->pos);
+                one_close(f);
+            } else if (held < 0 || now_s() - f->many_since > FILE_LATE_S) {
+                many_lost(f);
+            }
+        }
+        if (f->many && !f->one) {
+            const int n = evo_range_read(f->many, buf, size);
+            if (n > 0) {
+                const double t = now_s();
+                if (t - f->told_at > 0.25) {
+                    int conns = 0;
+                    evo_range_stats(f->many, NULL, &conns, NULL);
+                    __atomic_store_n(&s_conns, conns, __ATOMIC_RELAXED);
+                    f->told_at = t;
+                }
+                return given(f, n);
+            }
+            if (n == EVO_RANGE_STOPPED)
+                return AVERROR_EXIT;
+            many_lost(f);   /* (an end before the file's own is no less of a failure) */
+        }
+        if (!f->one) {
+            const int rc = one_open(f, f->pos);
+            if (rc < 0)
+                return rc;
+        }
+        const double t = now_s();
+        const int n = avio_read_partial(f->one, buf, size);
+        if (n > 0) {
+            given(f, n);
+            meter(f, n, now_s() - t);
+            return n;
+        }
+        if (n == AVERROR_EXIT) {   /* a stop or a deadline: the connection is as it was */
+            f->one->error = 0;
+            f->one->eof_reached = 0;
+            return n;
+        }
+        /* Broken off, after FFmpeg's own reconnects. As before the demuxer thread takes it
+         * from here (demux_recover), with a connection made anew. */
+        one_close(f);
+        return n == 0 || n == AVERROR_EOF ? AVERROR(EIO) : n;
+    }
+}
+
+static int64_t file_seek(void *opaque, int64_t offset, int whence)
+{
+    evo_file_io *f = opaque;
+    if (whence & AVSEEK_SIZE)
+        return f->size;
+    whence &= ~AVSEEK_FORCE;
+    if (whence == SEEK_CUR)
+        offset += f->pos;
+    else if (whence == SEEK_END)
+        offset += f->size;
+    else if (whence != SEEK_SET)
+        return AVERROR(EINVAL);
+    if (offset < 0)
+        return AVERROR(EINVAL);
+    if (offset == f->pos)
+        return offset;
+    if (f->one) {
+        const int near = offset > f->pos - FILE_NEAR && offset < f->pos + FILE_NEAR;
+        const double t = now_s();
+        const int64_t rc = avio_seek(f->one, offset, SEEK_SET);
+        if (rc < 0)
+            return rc;
+        if (near && f->meter_since > 0.0)
+            f->meter_waited += now_s() - t;
+        else
+            meter_reset(f);
+        if (f->many && !near) {   /* they have yet to show that they come: ahead of the one there too */
+            const int64_t ahead = offset + f->many_lead;
+            evo_range_seek(f->many, ahead < f->size ? ahead : f->size);
+            f->many_since = now_s();
+        }
+    } else if (f->many) {
+        evo_range_seek(f->many, offset < f->size ? offset : f->size);
+    } else if (offset < f->size) {
+        const int rc = one_open(f, offset);
+        if (rc < 0)
+            return rc;
+    }
+    f->pos = offset;
+    return offset;
+}
+
+/* --- open and close ------------------------------------------------------------ */
+
+static void file_free(evo_file_io *f)
+{
+    if (f->many)
+        many_close(f);
+    one_close(f);
+    if (f->pb) {
+        av_freep(&f->pb->buffer);
+        avio_context_free(&f->pb);
+    }
+    av_free(f->url);
+    av_free(f->headers);
+    av_free(f->user_agent);
+    av_free(f);
+    __atomic_store_n(&s_conns, 0, __ATOMIC_RELAXED);
+}
+
+/* Header lines, each with its line's end (FFmpeg adds a missing last one too). */
+static char *header_lines(const char *headers)
+{
+    const size_t n = headers ? strlen(headers) : 0;
+    if (!n)
+        return av_strdup("");
+    return av_asprintf("%s%s", headers, headers[n - 1] == '\n' ? "" : "\r\n");
+}
+
+evo_file_io *evo_file_io_open(const char *url, int64_t bitrate, const char *headers,
+                              const char *user_agent, const AVIOInterruptCB *cb, int *rc)
+{
+    *rc = AVERROR(ENOMEM);
+    evo_file_io *f = av_mallocz(sizeof *f);
+    if (!f)
+        return NULL;
+    f->bitrate = bitrate;
+    if (cb)
+        f->cb = *cb;
+    f->url = av_strdup(url);
+    f->headers = header_lines(headers);
+    f->user_agent = av_strdup(user_agent ? user_agent : "");
+    uint8_t *buffer = av_malloc(FILE_BUFFER);
+    f->pb = buffer ? avio_alloc_context(buffer, FILE_BUFFER, 0, f, file_read, NULL, file_seek) : NULL;
+    if (!f->pb)
+        av_free(buffer);
+    if (!f->url || !f->headers || !f->user_agent || !f->pb) {
+        file_free(f);
+        return NULL;
+    }
+    __atomic_store_n(&s_bytes, 0, __ATOMIC_RELAXED);
+    *rc = one_open(f, 0);
+    if (*rc < 0) {
+        file_free(f);
+        return NULL;
+    }
+    f->size = avio_size(f->one);
+    if (f->size <= 0 || !(f->one->seekable & AVIO_SEEKABLE_NORMAL)) {
+        *rc = 0;
+        file_free(f);
+        return NULL;
+    }
+    evo_bt("nuvio: net: a file of %.1f Mbit/s, %.1f GB: over one connection, and over several where that is too slow",
+           (double)bitrate / 1e6, (double)f->size / 1e9);
+    return f;
+}
+
+AVIOContext *evo_file_io_pb(evo_file_io *f) { return f->pb; }
+
+void evo_file_io_close(evo_file_io *f)
+{
+    if (f)
+        file_free(f);
+}

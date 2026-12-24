@@ -43,6 +43,7 @@ struct Local {
     bool home_posters = false;   /* Home's library rows as portrait posters (Latest, Recommended, genres, My List) */
     int upscale = 0;             /* EVO_AGC_UPSCALE_*: 0 off, 1 Skarp (FSR 1), 2 AI (Anime4K); video smaller than the screen, SDR only */
     int buffer_s = 30;           /* how far ahead a network stream reads (settings::kBufferChoices); memory caps it too */
+    bool many_connections = true;   /* Jelly5-IPTV, JELLY5_MANYCONN_V1: a file one connection is too slow for is read over several (evo_file_io.h) */
     int audio_delay_ms = 0;      /* the sound system's delay: the picture waits this long (A/V sync) */
     bool night_mode = false;     /* compress loud and quiet together, dialogue lifted */
     bool hdmi_bitstream = false; /* Dolby Digital (Plus) and DTS to the TV/receiver undecoded (jelly5_bitstream) */
