@@ -1524,7 +1524,7 @@ extern "C" void nuvio_player_run(const char *json)
                         const int hold_s = settings::get().local.live_hold_s;
                         const int64_t hold = live_cushion::start_hold_us(hold_s, live_cushion_us(s));
                         const int wait_ms = live_cushion::start_wait_ms(hold_s);
-                        s.start_wait_s = wait_ms / 1000.0;
+                        s.start_wait_s = hold_s > 0 ? wait_ms / 1000.0 : 0;
                         evo_demux_rebuffer(hold, wait_ms);
                         if (hold_s > 0)
                             evo_bt("nuvio: live: the picture starts once %.0f s are held, or after %.0f s (live buffer %d s)",

@@ -100,7 +100,6 @@ static void test_hold()
     CHECK(start_wait_ms(6) == 8000 && start_wait_ms(12) == 8000, "a short buffer: the 8 s a start could always wait");
     CHECK(start_wait_ms(24) == 12000 && start_wait_ms(30) == 15000, "24 and 30 s: 12 and 15 s");
     CHECK(start_hold_us(1, list) == list, "never under the cushion it always waited for");
-    CHECK(live_cushion::kHoldDefaultS == 18, "the default: three 6 s segments, a phone's distance behind live");
 
     /* A start as the player and the demuxer make it: content comes in as `got(t)` seconds
      * of the channel by t seconds after the open; the picture starts when the buffer is

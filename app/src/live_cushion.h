@@ -53,10 +53,11 @@ inline int step_after(int step, double quiet_s)
  * the buffer, and not under the 8 s a start could always wait. What is short of
  * the buffer then is made up by the first pause, once (a stop adds its length to
  * the distance behind live, and nothing takes it back). 0: off, the cushion a
- * start always had. The same at a reopen (the connection broke off, the decoder
- * was changed): it joins the channel where it airs, with nothing held.
+ * start always had, and the setting's default: the user's long test of the version
+ * without this (6696872, 2026-12-23) found live TV steady as it was. The same at a
+ * reopen (the connection broke off, the decoder was changed): it joins the channel
+ * where it airs, with nothing held.
  */
-constexpr int kHoldDefaultS = 18;
 
 /* What a channel's start (or reopen) waits to hold: the buffer asked for, and not
  * less than `base_us`, the cushion it always waited for. */
