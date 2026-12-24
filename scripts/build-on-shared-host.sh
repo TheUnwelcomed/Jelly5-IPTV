@@ -7,7 +7,10 @@
 #   bash scripts/build-on-shared-host.sh          # the diagnostic test build (JELLY5_AVDIAG=1), as a release zip
 #   DIAG=0 bash scripts/build-on-shared-host.sh   # the same without the diagnostic log
 #   JOBS=n bash scripts/build-on-shared-host.sh   # compile jobs at a time (default 4: a shared box)
+#   bash scripts/build-on-shared-host.sh status   # where the build is, or how the last one ended
 #
+# - The build goes on when the terminal closes or its connection drops (as a phone's may once
+#   another app is in front). Run again meanwhile, this shows the build that is going. Ctrl+C stops it.
 # - LLVM 18 (clang, lld, llvm-config): $LLVM_CONFIG if set, else ~/llvm18 (the LLVM release that
 #   RUFFLE5 unpacks there), else that release downloaded into ~/llvm18 (1 GB, 7 GB unpacked). Its
 #   tools want libtinfo.so.5, which Ubuntu 22.04 has only as an extra package; when the host lacks
@@ -43,6 +46,54 @@ die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a number (got '$JOBS')"
 [[ -x "$ROOT/app/scripts/build.sh" ]] || die "run this inside a Jelly5-IPTV clone (no app/scripts/build.sh under $ROOT)"
 mkdir -p "$LOGS" "$LOCAL/bin" "$SHIM"
+
+# ---- the terminal's side --------------------------------------------------------------------
+# What runs in a terminal dies with it. So the build itself (--here) runs in a session of its own,
+# and a terminal only shows what it prints.
+RUN="$LOGS/run"     # .log what the build prints, .pid its process, .end how it ended (0: well)
+going() { [[ -s "$RUN.pid" ]] && grep -qszx -- --here "/proc/$(<"$RUN.pid")/cmdline"; }
+cut_off() {
+    echo "The build was cut off before it was done, and nothing says why. Start it again."
+    head -c 64M /dev/zero > "$RUN.room" 2>/dev/null || echo "There is no room left on the disk, or in your quota on it."
+    rm -f "$RUN.room"
+}
+case "${1:-}" in
+--here) ;;
+status)
+    if going; then
+        echo "Still building, $(ps -o etime= -p "$(<"$RUN.pid")" | tr -d ' ') so far:"
+        grep -a . "$RUN.log" | tail -2
+    elif [[ ! -e "$RUN.log" ]]; then echo "Nothing has been built here yet."
+    elif [[ ! -s "$RUN.end" ]]; then cut_off
+    elif [[ "$(<"$RUN.end")" == 0 ]]; then grep -a '^Done:' "$RUN.log"
+    else tail -45 "$RUN.log"
+    fi
+    exit 0 ;;
+'')
+    if going; then
+        echo "A build is already going. This shows it; Ctrl+C stops it."
+    else
+        rm -f "$RUN.end"
+        : > "$RUN.log"
+        setsid bash "$ROOT/scripts/build-on-shared-host.sh" --here >> "$RUN.log" 2>&1 < /dev/null &
+        echo $! > "$RUN.pid"
+        echo "The build goes on if this terminal closes; Ctrl+C stops it. To see where it is:"
+        echo "  bash $ROOT/scripts/build-on-shared-host.sh status"
+    fi
+    pid="$(<"$RUN.pid")"
+    stop() {
+        kill -- "-$pid" 2>/dev/null || true
+        timeout 10 tail -f --pid="$pid" /dev/null || true
+        printf '\nStopped.\n'; exit 130
+    }
+    trap stop INT
+    tail -n +1 -f --pid="$pid" "$RUN.log" || true
+    [[ -s "$RUN.end" ]] || { cut_off; exit 1; }
+    exit "$(<"$RUN.end")" ;;
+*) die "what is '$1'? Nothing after the script's name builds; status says where the build is" ;;
+esac
+
+# ---- the build ------------------------------------------------------------------------------
 export PATH="$LOCAL/bin:$PATH"
 
 NICE=(nice -n 19)
@@ -50,13 +101,15 @@ command -v ionice >/dev/null 2>&1 && NICE+=(ionice -c 2 -n 7)
 
 # run LOG WHAT cmd...: the command at low priority, its output in LOG, one line a minute meanwhile
 MON=""
-trap '[[ -n "$MON" ]] && kill "$MON" 2>/dev/null; true' EXIT
+over=1              # 0 at the last line
+trap '[[ -z "$MON" ]] || kill "$MON" 2>/dev/null || true; echo "$over" > "$RUN.end"' EXIT
+trap 'die "stopped before it was done"' TERM
 run() {
     local log="$1" what="$2" start=$SECONDS rc=0; shift 2
     ( while sleep 60; do
           kill -0 $$ 2>/dev/null || exit 0
           printf '    %s: %d min, %s\n' "$what" $(( (SECONDS - start) / 60 )) \
-              "$(grep -a -E '^(==>|  ok )' "$log" 2>/dev/null | tail -1 | cut -c1-90 || true)"
+              "$(grep -a '^==>' "$log" 2>/dev/null | tail -1 | cut -c5-90 || true)"
       done ) &
     MON=$!
     "${NICE[@]}" "$@" > "$log" 2>&1 || rc=$?
@@ -190,13 +243,15 @@ run "$LOGS/setup.log" "toolchain" scripts/setup-toolchain.sh
 ok "toolchain ready (log: $LOGS/setup.log)"
 
 # ---- 6. the app -----------------------------------------------------------------------------
-rev="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+revision() { git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown; }
+rev="$(revision)"
 log "6/6 Jelly5-IPTV $rev$([[ "$DIAG" == 1 ]] && echo ', diagnostic log on')"
 cd "$ROOT/app"
 eval "$(../scripts/setup-toolchain.sh --env)"
 export PATH="$SHIM:$PATH"   # the cap in front again (the eval put LLVM and the SDK first)
 if [[ "$DIAG" == 1 ]]; then export JELLY5_AVDIAG=1; else unset JELLY5_AVDIAG; fi
 run "$LOGS/build.log" "build" scripts/build.sh --release
+[[ "$(revision)" == "$rev" ]] || die "the code here became $(revision) while $rev was being built, so this build is of both. Run it again"
 zip="$(ls -t "$ROOT"/app/build/app/Jelly5-*.zip 2>/dev/null | head -1)"
 [[ -n "$zip" ]] || die "the build finished but left no zip in app/build/app/ (log: $LOGS/build.log)"
 out="$HOME/Jelly5-IPTV-$rev$([[ "$DIAG" == 1 ]] && echo -diag).zip"
@@ -206,4 +261,4 @@ printf '\nDone: %s\n  sha256 %s\n' "$out" "$(sha256sum "$out" | cut -d' ' -f1)"
 echo "Install it as the public zip is installed: close Jelly5 with the PS button first, then copy the"
 echo "zip's PPSA99505 folder over the one on the console."
 [[ "$DIAG" == 1 ]] && echo "The diagnostic log is then at /data/evoplayer/jelly5-diag.log on the console; Settings, Diagnostikk switches it."
-true
+over=0

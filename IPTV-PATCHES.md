@@ -82,7 +82,8 @@ JELLY5_AVDIAG=1 app/scripts/build.sh
 ```
 
 On a shared host with no root, `bash scripts/build-on-shared-host.sh` makes this build, with everything it needs
-put under your home folder.
+put under your home folder. It goes on if the terminal closes or the connection drops: run it again to watch it,
+or with `status` after it to see where it is or how it ended. Ctrl+C stops it.
 
 `bash scripts/check.sh` does that and checks all that can be checked without the console: the host tests
 that need no server, then the build, then the built app (warnings the build did not have before, the
