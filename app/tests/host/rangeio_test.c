@@ -192,7 +192,7 @@ static evo_range_io *open_at(int tls, const char *path, int64_t bitrate, int64_t
 {
     char url[256];
     snprintf(url, sizeof url, "%s://127.0.0.1:%d/%s", tls ? "https" : "http", tls ? https_port : http_port, path);
-    const evo_range_config c = {url, "X-Test: 1\r\n", "Jelly5 host test", file_bytes, bitrate, window, stop ? stop : never, is_hungry, opaque};
+    const evo_range_config c = {url, "X-Test: 1\r\n", "Jelly5 host test", file_bytes, bitrate, window, stop ? stop : never, is_hungry, opaque, 0};
     return evo_range_open(&c, pos);
 }
 
@@ -293,7 +293,7 @@ static void test_refusals(void)
         evo_range_close(r);
     }
     evo_range_io *r;
-    evo_range_config c = {"http://127.0.0.1:1/x", NULL, NULL, file_bytes, 50000000, 0, never, NULL, NULL};
+    evo_range_config c = {"http://127.0.0.1:1/x", NULL, NULL, file_bytes, 50000000, 0, never, NULL, NULL, 0};
     CHECK(evo_range_open(&c, file_bytes) == NULL && evo_range_open(&c, -1) == NULL, "no place outside the file");
     c.url = "http://no-such-host.invalid/x";
     CHECK(evo_range_open(&c, 0) == NULL, "a name nobody knows");
@@ -530,6 +530,49 @@ static void test_closes(void)
     CHECK_TIME(longest < 0.3, "the longest close took %.2f s", longest);
 }
 
+/* A reader that only looks about (evo_range_limit): little is fetched ahead of it, a jump is
+ * answered by a connection that is there already, and lifted, the whole window fills. */
+static void test_limit(void)
+{
+    const int64_t limit = 300000, some = limit + 2 * EVO_RANGE_PIECE_PEEK;
+    evo_range_io *r = open_at(1, "ok?rtt=30", 200000000, 0, NULL, NULL);
+    if (!r)
+        return;
+    evo_range_limit(r, limit);
+    usleep(600 * 1000);
+    int conns;
+    int64_t had = 0;
+    evo_range_stats(r, NULL, &conns, &had);
+    /* (a connection may have begun on a whole piece before the limit was set) */
+    const int64_t before = had;
+    evo_range_seek(r, file_bytes / 2);
+    int rc = 1;
+    double t = now_s();
+    CHECK(read_on(r, file_bytes / 2, 1000, &rc) == 1000, "limited: reads after a jump");
+    const double jump = now_s() - t;
+    CHECK_TIME(jump < 0.075, "...a round trip later, not four (%.0f ms)", jump * 1000);
+    usleep(500 * 1000);
+    evo_range_stats(r, NULL, NULL, &had);
+    CHECK(had - before <= some, "limited: %lld bytes came for a reader that took 1000", (long long)(had - before));
+    int64_t at = file_bytes / 2 + 1000;
+    at += read_on(r, at, 3000000, &rc);
+    CHECK(at == file_bytes / 2 + 3001000, "limited: reads on in order");
+    evo_range_limit(r, 0);
+    usleep(1500 * 1000);
+    evo_range_counts k;
+    read_on(r, at, 1, &rc);
+    evo_range_numbers(r, &k);
+    CHECK(k.ahead > 4 * limit, "the limit gone: %lld bytes ahead", (long long)k.ahead);
+    evo_range_close(r);
+    /* and the whole file under a limit all the way */
+    r = open_at(0, "ok?rtt=2", 200000000, 0, NULL, NULL);
+    if (!r)
+        return;
+    evo_range_limit(r, 200000);
+    CHECK(read_on(r, 0, file_bytes, &rc) == file_bytes, "limited: the whole file");
+    evo_range_close(r);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && !strcmp(argv[1], "make"))
@@ -555,6 +598,7 @@ int main(int argc, char **argv)
     test_misbehaving();
     test_refusals();
     test_closes();
+    test_limit();
     if (failures) {
         printf("rangeio: %d failure(s)\n", failures);
         return 1;

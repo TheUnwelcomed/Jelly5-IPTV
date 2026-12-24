@@ -73,6 +73,7 @@ extern "C" {
 }
 extern "C" int nuvio_pick_audio_stream(struct AVFormatContext *fmt, int current);
 #endif
+#include "evo_file_io.h"
 #include "evo_stream_io.h"
 #include "pp_stage_breadcrumb.h"
 /* #90: the provider seam. Needed for report_progress from saveResumePosition
@@ -1444,6 +1445,7 @@ bool PlaybackController::startPlaybackSource(const PlaybackSource& source,
         pb_prebuffer_hold = network_source ? 1 : 0;
         if (network_source)
             SIO_STAGE("P8_03_PREBUFFER_ARM", filePath.c_str());
+        evo_file_io_running();   /* JELLY5_QUICKSTART_V1: from here on the file is read in order */
     }
 
     // Start background worker threads

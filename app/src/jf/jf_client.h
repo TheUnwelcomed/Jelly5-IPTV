@@ -133,6 +133,7 @@ struct Version {
     std::string play_method, url;
     int height = 0;
     int64_t bitrate = 0;
+    int64_t size = 0;                         /* the file's, bytes; 0 not known */
     std::string label;                        /* "2160p · HEVC · HDR" */
     /* Embedded subtitles the server serves as files for this version (a transcode
      * carries none: DeliveryMethod External, IsExternal false). */

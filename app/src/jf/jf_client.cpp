@@ -1709,6 +1709,7 @@ bool Client::playback_info(const std::string &item_id, int64_t start_ticks, int 
         c.v.id = str_of(ms, "Id");
         c.v.name = str_of(ms, "Name");
         c.v.bitrate = i64_of(ms, "Bitrate", 0);
+        c.v.size = i64_of(ms, "Size", 0);
         c.v.default_audio = int_of(ms, "DefaultAudioStreamIndex", -1);
         c.v.default_subtitle = int_of(ms, "DefaultSubtitleStreamIndex", -1);
         std::string codec, range;

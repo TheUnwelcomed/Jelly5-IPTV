@@ -81,6 +81,7 @@ extern "C" int nuvio_stream_live;   /* evo_stream_io: a live channel's open opti
 extern "C" int nuvio_stream_live_deep;   /* ...and its first open's (JELLY5_LIVEDEEP_V1) */
 extern "C" int64_t nuvio_stream_bitrate;   /* JELLY5_MANYCONN_V1: what the file plays at, bits/s... */
 extern "C" int nuvio_stream_many;          /* ...and whether several connections may read it */
+extern "C" int64_t nuvio_stream_size;      /* JELLY5_QUICKSTART_V1: how long it is, bytes */
 /* Which EVO screen is up. The engine's decode, audio and subtitle threads
  * park unless it is the player (2): EVO's screen manager set it on entering
  * its player screen, and nothing else does. */
@@ -886,10 +887,38 @@ static void restore_subtitles(Session &s)
 void start_open(Session &s)
 {
     const int i = s.req.source_index;
-    nuvio_stream_bitrate = i >= 0 && i < (int)s.req.sources.size() ? s.req.sources[i].bitrate : 0;
-    nuvio_stream_many = settings::get().local.many_connections ? 1 : 0;
+    const bool known = i >= 0 && i < (int)s.req.sources.size();
+    nuvio_stream_bitrate = known ? s.req.sources[i].bitrate : 0;
+    nuvio_stream_size = known ? s.req.sources[i].size : 0;
+    const settings::Local &l = settings::get().local;
+    nuvio_stream_many = l.many_connections ? 1 : 0;
+    static bool told = false;   /* JELLY5_QUICKSTART_V1: what was learned before Jelly5 was started this time */
+    if (!told && !l.far_server.empty())
+        evo_file_io_remember(l.far_server.c_str(), (int64_t)(l.far_file_mbps * 1e6), l.far_one_mbps * 1e6, l.far_connections);
+    told = true;
     s.net_at = s.net_mbps = 0;
     start_job(s.job);
+}
+
+/* JELLY5_QUICKSTART_V1: a server one connection turned out too slow for is kept for the next
+ * start of Jelly5; written only when it says something new. */
+void keep_far_server()
+{
+    char host[128];
+    int64_t bitrate = 0;
+    double rate = 0;
+    int conns = 0;
+    if (!evo_file_io_recall(host, &bitrate, &rate, &conns))
+        return;
+    settings::Local l = settings::get().local;
+    const double file = (double)(bitrate / 100000) / 10, one = (double)(int64_t)(rate / 1e5) / 10;
+    if (l.far_server == host && l.far_connections == conns && std::fabs(l.far_file_mbps - file) < 5)
+        return;
+    l.far_server = host;
+    l.far_file_mbps = file;
+    l.far_one_mbps = one;
+    l.far_connections = conns;
+    settings::set_local(l);
 }
 
 /* What the file's connections bring, for the panel and the log: looked at once a second. */
@@ -2072,6 +2101,7 @@ extern "C" void nuvio_player_run(const char *json)
            s.res.error.c_str());
     sync_cancel(s);
     s_pb->stopPlayback();
+    keep_far_server();   /* JELLY5_QUICKSTART_V1 */
     screen = kScreenNone;
     nuvio_subs_close();
     if (!headless)

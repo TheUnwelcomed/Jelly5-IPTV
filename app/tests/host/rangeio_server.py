@@ -16,6 +16,7 @@ as the console's do. And it can misbehave, one way per path:
   /norange  ignores Range and sends the whole file with a 200
   /other    sends another part of the file than was asked for
   /gone     answers 404 from the fourth request on
+  /none     answers 404
   /whole    answers 404 to a request for a part with an end (which FFmpeg never makes)
   /late     answers a request for a part with an end only after 3 s, once per connection
   /mute     never answers one
@@ -193,7 +194,7 @@ def answer(sock, raw, f, head, pace):
 
 
 def send_file(sock, raw, f, fields, how, number, under_way, rtt, win, pace):
-    if how == "gone" and number > 3:
+    if how == "none" or (how == "gone" and number > 3):
         sock.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
         return True
     if how == "busy" and under_way > 2:

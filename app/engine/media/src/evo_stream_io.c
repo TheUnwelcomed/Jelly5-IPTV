@@ -226,6 +226,7 @@ int nuvio_stream_live_deep;
  * and whether it may be read over several connections (Settings, Avspilling, Flere
  * tilkoblinger). The player sets both before each open. */
 int64_t nuvio_stream_bitrate;
+int64_t nuvio_stream_size;             /* JELLY5_QUICKSTART_V1: how long it is, 0 not known */
 int nuvio_stream_many;
 /* evo_playback.c: 1 when the live fixes do not act on this stream (Settings,
  * Direkte-TV, Hopp over sene bilder); set before the open. */
@@ -531,7 +532,7 @@ static int sio_file_open(evo_stream_io_ctx_t *ctx, AVFormatContext *fmt, const c
 #ifdef NUVIO_APP
     if (!nuvio_stream_many || nuvio_stream_live || !evo_file_io_wanted(path, nuvio_stream_bitrate))
         return 0;
-    ctx->file = evo_file_io_open(path, nuvio_stream_bitrate, nuvio_stream_headers, nuvio_stream_user_agent,
+    ctx->file = evo_file_io_open(path, nuvio_stream_bitrate, nuvio_stream_size, nuvio_stream_headers, nuvio_stream_user_agent,
                                  &fmt->interrupt_callback, &rc);
     if (ctx->file)
         fmt->pb = evo_file_io_pb(ctx->file);

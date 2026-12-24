@@ -55,6 +55,7 @@ extern "C" {
 #define EVO_RANGE_PIECE_MAX   (4 * 1024 * 1024)
 #define EVO_RANGE_PIECE_S     2.0                  /* a piece is what its connection brings in so long... */
 #define EVO_RANGE_HURRY_S     0.7                  /* ...or this, while the player has next to nothing */
+#define EVO_RANGE_PIECE_PEEK  (64 * 1024)          /* a piece while the reader only looks here and there */
 
 /* What evo_range_read returns besides a byte count (> 0). */
 #define EVO_RANGE_END      0    /* at the file's end */
@@ -74,6 +75,7 @@ typedef struct evo_range_config {
     int       (*hungry)(void *opaque); /* not 0: the player has next to nothing left; or NULL. Both
                                         * are asked by the reader's thread, in evo_range_read. */
     void       *opaque;
+    int         conns;        /* connections to begin with; 0: by the bitrate (evo_range_first_conns) */
 } evo_range_config;
 
 /* Starts fetching `cfg->url` from byte `pos` on. NULL when it cannot (the URL, the
@@ -87,6 +89,12 @@ int evo_range_read(evo_range_io *r, uint8_t *buf, int size);
 
 /* The next read's place. Costs nothing where the bytes are held or on their way. */
 void evo_range_seek(evo_range_io *r, int64_t pos);
+
+/* JELLY5_QUICKSTART_V1: nothing is fetched further than `bytes` ahead of the reader's place,
+ * and in small pieces: for a reader that jumps about, as a demuxer does while it opens a
+ * file. Most connections then have nothing to do, and one is free for each place it jumps
+ * to: a round trip, where a new connection takes four. 0: as far as there is room again. */
+void evo_range_limit(evo_range_io *r, int64_t bytes);
 
 /* While the reader still reads elsewhere: it is at `pos` there now. The fetching keeps
  * ahead of it. Returns how many bytes from `pos` on are here already; -1 when they will

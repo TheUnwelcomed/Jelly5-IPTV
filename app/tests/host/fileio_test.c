@@ -13,6 +13,7 @@
  *   fileio-test play URL BITRATE MANY [START]    plays it in real time, as the player does
  */
 #include "evo_file_io.h"
+#include "evo_range_io.h"
 #include "evo_stream_io.h"
 
 #include <libavcodec/avcodec.h>
@@ -36,7 +37,7 @@
 extern char nuvio_stream_headers[4096];
 extern char nuvio_stream_user_agent[512];
 extern int nuvio_stream_live, nuvio_stream_many;
-extern int64_t nuvio_stream_bitrate;
+extern int64_t nuvio_stream_bitrate, nuvio_stream_size;
 void *evo_direct_mem_calloc(size_t n, size_t size) { return calloc(n, size); }
 void evo_direct_mem_free(void *p) { free(p); }
 int evo_pb_late_skip_off(void) { return 0; }
@@ -493,6 +494,101 @@ static void stops(const char *path)
     free(l.p);
 }
 
+/* JELLY5_QUICKSTART_V1: a server that is known to need several gets them from the first byte, and
+ * where that does not work out it is as before. */
+static void quick(const list *disk)
+{
+    char host[2][64], got[128];
+    int64_t rate = 0;
+    double one = 0;
+    int conns = 0;
+    FILE *f = fopen(file, "rb");
+    fseek(f, 0, SEEK_END);
+    const int64_t bytes = ftell(f);
+    fclose(f);
+    snprintf(host[0], sizeof host[0], "http://127.0.0.1:%d", port);
+    snprintf(host[1], sizeof host[1], "https://127.0.0.1:%d", tls_port);
+    evo_file_io_remember(host[0], 80000000, 5e6, 8);
+    CHECK(evo_file_io_recall(got, &rate, &one, &conns) && !strcmp(got, host[0]) && rate == 80000000 && one == 5e6 && conns == 8,
+          "what was remembered is recalled (%s, %lld, %.0f, %d)", got, (long long)rate, one, conns);
+
+    nuvio_stream_size = bytes;
+    for (int tls = 0; tls < 2; tls++) {
+        evo_file_io_remember(host[tls], 80000000, 5e6, 8);
+        whole(disk, tls, "ok?rtt=20&win=80000", 80000000, "over 8 connections from the start");
+        CHECK(!strstr(said, "too slow") && !strstr(said, "failed"), "known: no look at one connection first:\n%s", said);
+        evo_file_io_remember(host[tls], 80000000, 5e6, 8);
+        seeks(tls, "ok?rtt=8&win=100000");
+    }
+    /* opened as the player does it - its head, its index, the place it plays from: each jump
+     * goes over a connection that is there already. (Over one each is a connection made anew:
+     * four round trips, which this server's --rtt does not show.) */
+    int made[2];
+    for (int known = 0; known < 2; known++) {
+        evo_file_io_remember(known ? host[0] : "", 80000000, 5e6, 8);
+        evo_stream_io_ctx_t *io;
+        nuvio_stream_bitrate = 80000000;
+        server_counts();
+        AVFormatContext *net = open_net(0, "ok?rtt=40", &io);
+        if (!net)
+            return;
+        list l = {0};
+        for (int i = 1; i < 6; i++) {
+            av_seek_frame(net, -1, net->duration * i / 7, AVSEEK_FLAG_BACKWARD);
+            read_packets(net, &l, 3);
+        }
+        evo_file_io_running();
+        read_packets(net, &l, 60);
+        free(l.p);
+        close_net(net, io);
+        server_counts();
+        made[known] = counted[1];
+    }
+    CHECK(made[1] <= evo_range_first_conns(80000000), "five jumps while it is opened: only the connections it began with (%d)", made[1]);
+    printf("  five jumps while it is opened: %d connections made, %d without knowing\n", made[1], made[0]);
+
+    evo_file_io_remember(host[0], 80000000, 5e6, 8);
+    whole(disk, 0, "close?rtt=8&win=100000", 80000000, "from the start");
+    evo_file_io_remember(host[1], 80000000, 5e6, 8);
+    whole(disk, 1, "cut?rtt=8&win=100000", 80000000, "from the start");
+    evo_file_io_remember(host[0], 80000000, 5e6, 8);
+    whole(disk, 0, "busy?rtt=8&win=100000", 80000000, "from the start");
+    whole(disk, 0, "whole?rtt=8&win=100000", 80000000, "the server answered 404");
+    if (!strstr(file, ".mp4"))              /* (its index is at its end: without Range nothing can play it) */
+        whole(disk, 0, "norange?rtt=8", 80000000, "the server answered 200");
+    evo_file_io_remember(host[0], 80000000, 5e6, 8);
+    nuvio_stream_size = bytes - 4000;       /* told wrong: the server's own word counts */
+    whole(disk, 0, "ok?rtt=8&win=100000", 80000000, "another part than the one asked for");
+    evo_file_io_remember(host[0], 80000000, 5e6, 8);
+    nuvio_stream_size = bytes + 70000;
+    whole(disk, 0, "ok?rtt=8&win=100000", 80000000, "another part than the one asked for");
+    evo_file_io_remember(host[0], 80000000, 5e6, 8);
+    nuvio_stream_size = bytes;              /* another server, or a file that asks for much less: a look first */
+    nuvio_stream_bitrate = 80000000;
+    evo_file_io_remember("http://example.net", 80000000, 5e6, 8);
+    whole(disk, 0, "ok", 80000000, "over one connection, and over several");
+    evo_file_io_remember(host[0], 80000000, 5e6, 8);
+    whole(disk, 0, "ok", 30000000, "over one connection, and over several");
+    {                                       /* not there at all: the open says so, and soon */
+        evo_file_io_remember(host[0], 80000000, 5e6, 8);
+        nuvio_stream_bitrate = 80000000;
+        char url[300];
+        snprintf(url, sizeof url, "http://127.0.0.1:%d/none?static=true", port);
+        AVFormatContext *fmt = NULL;
+        evo_stream_io_ctx_t *io = NULL;
+        const double t = now_s();
+        const int rc = evo_stream_io_open(url, &fmt, NULL, &io);
+        CHECK(rc < 0, "a file that is not there does not open");
+        CHECK_TIME(now_s() - t < 5, "...and says so at once (%.1f s)", now_s() - t);
+        if (rc >= 0) {
+            avformat_close_input(&fmt);
+            evo_stream_io_close(io);
+        }
+    }
+    evo_file_io_remember("", 0, 0, 0);
+    nuvio_stream_size = 0;
+}
+
 int main(int argc, char **argv)
 {
     av_log_set_level(AV_LOG_FATAL);
@@ -563,6 +659,7 @@ int main(int argc, char **argv)
     seeks(1, "cut?rtt=8&win=200000");
     stops("stall?rtt=8&win=100000");
     broken_off();
+    quick(&disk);
     free(disk.p);
     if (failures) {
         printf("fileio: %d failure(s)\n", failures);

@@ -109,6 +109,19 @@ void load_local()
         s_all.local.check_updates = cJSON_IsTrue(v);
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "manyConnections"))   /* Jelly5-IPTV, JELLY5_MANYCONN_V1 */
         s_all.local.many_connections = cJSON_IsTrue(v);
+    if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "farServer")) {   /* Jelly5-IPTV, JELLY5_QUICKSTART_V1 */
+        const cJSON *u = cJSON_GetObjectItemCaseSensitive(v, "server");
+        const auto number = [&](const char *name) {
+            const double d = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(v, name));
+            return d > 0 && d < 1e5 ? d : 0;   /* (a missing one is NaN) */
+        };
+        if (cJSON_IsString(u) && number("file") > 0) {
+            s_all.local.far_server = u->valuestring;
+            s_all.local.far_file_mbps = number("file");
+            s_all.local.far_one_mbps = number("one");
+            s_all.local.far_connections = (int)std::min(64.0, number("connections"));
+        }
+    }
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "liveRemux")) {   /* Jelly5-IPTV (6c9c47b: true, always) */
         const int m = cJSON_IsBool(v) ? (cJSON_IsTrue(v) ? 2 : 0) : jf::to_int<int>(cJSON_GetNumberValue(v));
         s_all.local.live_remux_mode = m >= 0 && m <= 2 ? m : 0;
@@ -216,6 +229,14 @@ void set_local(const Local &l)
     cJSON_AddBoolToObject(j, "askVersion", l.ask_version);
     cJSON_AddBoolToObject(j, "checkUpdates", l.check_updates);
     cJSON_AddBoolToObject(j, "manyConnections", l.many_connections);   /* Jelly5-IPTV */
+    if (!l.far_server.empty()) {
+        cJSON *f = cJSON_CreateObject();
+        cJSON_AddStringToObject(f, "server", l.far_server.c_str());
+        cJSON_AddNumberToObject(f, "file", l.far_file_mbps);
+        cJSON_AddNumberToObject(f, "one", l.far_one_mbps);
+        cJSON_AddNumberToObject(f, "connections", l.far_connections);
+        cJSON_AddItemToObject(j, "farServer", f);
+    }
     cJSON_AddNumberToObject(j, "liveRemux", l.live_remux_mode);   /* Jelly5-IPTV */
     cJSON_AddNumberToObject(j, "liveHoldSeconds", l.live_hold_s);   /* Jelly5-IPTV */
     cJSON_AddBoolToObject(j, "diagLog", l.diag_log);   /* Jelly5-IPTV */

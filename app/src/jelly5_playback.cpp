@@ -36,6 +36,7 @@
 #include <set>
 #include <thread>
 #include <ctime>
+#include <functional>
 #include <unistd.h>
 
 extern "C" {
@@ -619,6 +620,7 @@ std::string request_json(jf::Client &c, const jf::Item &it, const jf::Playback &
         cJSON_AddStringToObject(src, "addon", "Jellyfin");
         cJSON_AddStringToObject(src, "url", v.url.c_str());
         cJSON_AddNumberToObject(src, "bitrate", (double)v.bitrate);
+        cJSON_AddNumberToObject(src, "size", (double)v.size);   /* JELLY5_QUICKSTART_V1 */
         if (v.play_method == "DirectPlay") {
             /* Subtitle auto-sync: each audio track the server gives alone, and each embedded
              * text track as a file, by its place in the file (the player's stream index). */
@@ -1639,8 +1641,30 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         prepared = jf::Playback();
         if (ready)
             evo_bt("jelly5: the server's remux, made ready while the channel played");
-        bool answered = ready || client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
-                                                      std::string(), channel, item.media_source_id, remux);
+        /* JELLY5_QUICKSTART_V1: a title's chapters, previews and segments are asked for with it, not
+         * after it. Which version will play is not known yet; most titles have the one, and its id is
+         * theirs. Where it turns out otherwise they are asked for again, below. */
+        Extras early;
+        const std::string early_of = item.media_source_id.empty() ? item.id : item.media_source_id;
+        const bool title = !channel && item.type != "Audio";
+        bool answered = ready;
+        std::string refused;   /* (the last error is the client's, whichever question had it) */
+        std::vector<std::function<void()>> ask;
+        if (!ready)
+            ask.push_back([&] {
+                answered = client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
+                                                std::string(), channel, item.media_source_id, remux);
+                if (!answered)
+                    refused = client.last_error();
+            });
+        if (title) {
+            ask.push_back([&] { client.media_extras(item.id, early_of, &early.chapters, &early.trickplay); });
+            ask.push_back([&] { early.segments = client.segments(item.id); });
+        }
+        if (ask.size() == 1)
+            ask[0]();
+        else if (!ask.empty())
+            jelly5::run_all(std::move(ask));
         if (!answered && remux) {   /* V4: the server's remux could not be asked for: the channel directly */
             evo_bt("jelly5: the server's remux could not be asked for: %s - %s directly", client.last_error().c_str(),
                    item.name.c_str());
@@ -1651,7 +1675,7 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
                                             std::string(), channel, item.media_source_id, false);
         }
         if (!answered) {
-            *error = client.last_error();
+            *error = remux || refused.empty() ? client.last_error() : refused;
             evo_bt("jelly5: playback info failed: %s", error->c_str());
             return chain > 0 && item.type != "TvChannel";   /* a channel zapped to says it could not open */
         }
@@ -1727,10 +1751,20 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         } else if (item.type == "Audio") {
             ex.lyrics = client.lyrics(item.id);
         } else {   /* music has no intros, chapters or previews */
-            jelly5::run_all({
-                [&] { client.media_extras(item.id, pb.media_source_id, &ex.chapters, &ex.trickplay); },
-                [&] { ex.segments = client.segments(segments_of); },
-            });
+            const bool same = title && pb.media_source_id == early_of;
+            std::vector<std::function<void()>> again;
+            if (same) {
+                ex.chapters = std::move(early.chapters);
+                ex.trickplay = std::move(early.trickplay);
+            } else {
+                again.push_back([&] { client.media_extras(item.id, pb.media_source_id, &ex.chapters, &ex.trickplay); });
+            }
+            if (title && segments_of == item.id)
+                ex.segments = std::move(early.segments);
+            else
+                again.push_back([&] { ex.segments = client.segments(segments_of); });
+            if (!again.empty())
+                jelly5::run_all(std::move(again));
         }
         if (nuvio_player_stop_requested()) {
             client.close_live_stream(pb);
@@ -1781,7 +1815,22 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
         s_session.subtitle_known_for = -1;
         s_session.result.clear();
         s_session.active = true;
-        client.report_start(pb, item.position_ticks);
+        /* JELLY5_QUICKSTART_V1: a title is opened while the server is told that it plays. (Not a
+         * channel: its stream is the server's own, as before.) What is reported at the end waits
+         * for this one, so the server hears of both in their order. */
+        auto told = std::make_shared<std::atomic<bool>>(false);
+        const auto tell = [c = &client, playing = pb, at = item.position_ticks, told] {
+            c->report_start(playing, at);
+            told->store(true);
+        };
+        s_reports++;
+        if (channel || !jelly5::spawn([tell] {
+                tell();
+                s_reports--;
+            })) {
+            tell();
+            s_reports--;
+        }
         pthread_t reporter;
         const bool reporting = pthread_create(&reporter, nullptr, reporter_thread, nullptr) == 0;
         if (!reporting)
@@ -1818,7 +1867,9 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
                        (long long)std::time(nullptr));
 #endif
             s_reports++;
-            auto report = [c, stopped, at] {
+            auto report = [c, stopped, at, told] {
+                for (int i = 0; i < 300 && !told->load(); i++)
+                    usleep(50 * 1000);
                 c->report_stopped(stopped, at);   /* (a channel's carries its stream: the server closes it) */
                 c->stop_encoding(stopped);
                 s_reports--;

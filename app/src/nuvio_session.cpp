@@ -215,6 +215,7 @@ bool nuvio_request_parse(const char *json, NuvioRequest &r)
         s.url = str_of(it, "url");
         s.quality = str_of(it, "quality");
         s.bitrate = int_of<int64_t>(it, "bitrate", 0);
+        s.size = int_of<int64_t>(it, "size", 0);
         s.headers = nuvio_headers_from_json(cJSON_GetObjectItemCaseSensitive(it, "headers"), &s.user_agent);
         const cJSON *e;
         cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(it, "syncAudio"))

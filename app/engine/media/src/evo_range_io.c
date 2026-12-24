@@ -162,6 +162,7 @@ struct evo_range_io {
     rio_piece piece[RIO_PIECES];
     int      since_jump;        /* pieces begun since the reader last went elsewhere */
     int      hurry;             /* the player has next to nothing left */
+    int64_t  limit;             /* bytes ahead of the reader's place, 0 none (evo_range_limit) */
     int      want, cap;         /* connections to use; and the most, less once the server said so */
     double   cap_at;            /* when it last did, or was given one more */
     double   rtt;               /* the shortest connect, s; 0 not known */
@@ -559,9 +560,14 @@ static rio_piece *take(evo_range_io *r, rio_worker *w, double t)
     const int64_t room = r->keep + (int64_t)r->blocks * RIO_BLOCK - r->tail, rest = r->size - r->tail;
     if (rest <= 0 || (room < rest && room < EVO_RANGE_PIECE_MIN))
         return NULL;
+    if (r->limit > 0) {
+        if (r->tail - r->at >= r->limit)
+            return NULL;
+        len = EVO_RANGE_PIECE_PEEK;
+    }
     if (len > room)
         len = room;
-    if (rest < len + EVO_RANGE_PIECE_MIN && rest <= room)   /* (no crumb at the file's end) */
+    if (rest < len + (r->limit > 0 ? 0 : EVO_RANGE_PIECE_MIN) && rest <= room)   /* (no crumb at the file's end) */
         len = rest;
     if (!(p = new_piece(r, r->tail, r->tail + len, w->id)))
         return NULL;
@@ -1221,6 +1227,8 @@ evo_range_io *evo_range_open(const evo_range_config *cfg, int64_t pos)
         goto fail;
     r->cap = EVO_RANGE_CONNS;
     r->want = evo_range_first_conns(cfg->bitrate);
+    if (cfg->conns > r->want)
+        r->want = cfg->conns < EVO_RANGE_CONNS ? cfg->conns : EVO_RANGE_CONNS;
     r->told_at = now_s();
     start_workers(r);
     if (r->started == 0)
@@ -1324,6 +1332,14 @@ void evo_range_seek(evo_range_io *r, int64_t pos)
     pthread_mutex_unlock(&r->lock);
     r->meter_at = 0.0;   /* the wait for the first bytes there is not a slow line */
     r->meter_waited = 0.0;
+}
+
+void evo_range_limit(evo_range_io *r, int64_t bytes)
+{
+    pthread_mutex_lock(&r->lock);
+    r->limit = bytes;
+    r->since_jump = 0;   /* (the first pieces of what is read on from here are short ones too) */
+    pthread_mutex_unlock(&r->lock);
 }
 
 int evo_range_follow(evo_range_io *r, int64_t pos)

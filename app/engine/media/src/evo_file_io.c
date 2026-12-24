@@ -15,6 +15,7 @@
 #include <libavutil/mem.h>
 #include <libavutil/opt.h>
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,8 @@
 #define FILE_AGAIN_S     30.0              /* the several failed: not again before this */
 #define FILE_FAILS       3                 /* ...and after so many, not at all */
 #define FILE_SAY_S       5.0               /* a line in the log so often (a diagnostic build) */
+#define FILE_PEEK        (768 * 1024)      /* so far ahead of the demuxer while it opens the file */
+#define FILE_PEEK_MOST   (6 * 1024 * 1024) /* and when it has read so much in a row it is past that */
 
 struct evo_file_io {
     char           *url, *headers, *user_agent;
@@ -56,6 +59,10 @@ struct evo_file_io {
     double  many_after;       /* no several before this time */
     int     many_fails;       /* FILE_FAILS: never for this file */
 
+    int     size_told;        /* `size` is what the app said, no connection has confirmed it yet */
+    int     peeking;          /* the several fetch little ahead: the demuxer is still opening the file */
+    int64_t in_a_row;         /* bytes read since the last jump */
+
     double  told_at;          /* the panel's numbers */
     double  said_at;          /* the log's */
 };
@@ -67,7 +74,10 @@ static int   (*s_hungry)(void);
  * is not looked at for a whole second first. (One file is opened at a time.) */
 static char    s_slow_host[128];
 static int64_t s_slow_bitrate;
-static double  s_slow_rate;                /* ...and what it brought, bits/s */
+static double  s_slow_rate;                /* ...and what it brought, bits/s, */
+static int     s_slow_conns;               /* and how many it was read over in the end */
+static pthread_mutex_t s_slow_lock = PTHREAD_MUTEX_INITIALIZER;
+static int     s_running;                  /* atomic: evo_file_io_running() since the last open */
 
 void evo_file_io_set_hungry(int (*hungry)(void)) { s_hungry = hungry; }
 
@@ -113,8 +123,45 @@ static int known_slow(const evo_file_io *f)
 {
     char host[128];
     host_of(f->url, host);
-    return s_slow_bitrate > 0 && f->bitrate >= s_slow_bitrate / 2 && strcmp(host, s_slow_host) == 0;
+    pthread_mutex_lock(&s_slow_lock);
+    const int known = s_slow_bitrate > 0 && f->bitrate >= s_slow_bitrate / 2 && strcmp(host, s_slow_host) == 0;
+    pthread_mutex_unlock(&s_slow_lock);
+    return known;
 }
+
+/* As many as the last file like it came to, fewer for one that plays at less; 0 not known. */
+static int known_conns(const evo_file_io *f)
+{
+    pthread_mutex_lock(&s_slow_lock);
+    const double part = s_slow_bitrate > 0 ? (double)f->bitrate / (double)s_slow_bitrate : 1.0;
+    const int n = part >= 0.8 ? s_slow_conns : (int)((double)s_slow_conns * part + 0.999);
+    pthread_mutex_unlock(&s_slow_lock);
+    return n;
+}
+
+void evo_file_io_remember(const char *host, int64_t bitrate, double rate, int conns)
+{
+    pthread_mutex_lock(&s_slow_lock);
+    snprintf(s_slow_host, sizeof s_slow_host, "%s", host ? host : "");
+    s_slow_bitrate = host && host[0] && bitrate >= EVO_FILE_IO_MIN_BITRATE ? bitrate : 0;
+    s_slow_rate = rate > 0.0 ? rate : 0.0;
+    s_slow_conns = conns < 0 ? 0 : conns > EVO_RANGE_CONNS ? EVO_RANGE_CONNS : conns;
+    pthread_mutex_unlock(&s_slow_lock);
+}
+
+int evo_file_io_recall(char host[128], int64_t *bitrate, double *rate, int *conns)
+{
+    pthread_mutex_lock(&s_slow_lock);
+    const int known = s_slow_bitrate > 0;
+    snprintf(host, 128, "%s", s_slow_host);
+    *bitrate = s_slow_bitrate;
+    *rate = s_slow_rate;
+    *conns = s_slow_conns;
+    pthread_mutex_unlock(&s_slow_lock);
+    return known;
+}
+
+void evo_file_io_running(void) { __atomic_store_n(&s_running, 1, __ATOMIC_RELEASE); }
 
 /* How much of the file the several may hold: what flexible memory has to spare once the
  * decoders have theirs (evo_range_io.c takes it from there), 128 MB of it at most. */
@@ -155,6 +202,11 @@ static int one_open(evo_file_io *f, int64_t at)
     one->pos = at;   /* (http began there; the context thinks it is at 0) */
     f->one = one;
     f->pos = at;
+    if (f->size_told) {        /* the several could not have it: perhaps for being told wrong */
+        const int64_t real = avio_size(one);
+        f->size = real > 0 ? real : f->size;
+        f->size_told = 0;
+    }
     meter_reset(f);
     __atomic_store_n(&s_conns, 1, __ATOMIC_RELAXED);
     return 0;
@@ -170,9 +222,45 @@ static void one_close(evo_file_io *f)
 
 static void many_close(evo_file_io *f)
 {
+    int conns = 0;
+    int64_t had = 0;
+    evo_range_stats(f->many, NULL, &conns, &had);
+    if (had > (32 << 20)) {        /* (a film that was only looked at says nothing) */
+        pthread_mutex_lock(&s_slow_lock);
+        s_slow_conns = conns;
+        pthread_mutex_unlock(&s_slow_lock);
+    }
     evo_range_close(f->many);
     f->many = NULL;
+    f->peeking = 0;
     f->told_at = 0.0;
+}
+
+/* The demuxer jumps about no more. */
+static void many_run(evo_file_io *f)
+{
+    if (f->peeking && (__atomic_load_n(&s_running, __ATOMIC_ACQUIRE) || f->in_a_row > FILE_PEEK_MOST)) {
+        f->peeking = 0;
+        evo_range_limit(f->many, 0);
+    }
+}
+
+/* JELLY5_QUICKSTART_V1: over several from the first byte, to a server where that was needed
+ * before. 0: it is opened over one, as any other. */
+static int many_first(evo_file_io *f, int64_t size)
+{
+    if (size <= 0 || !known_slow(f))
+        return 0;
+    const evo_range_config cfg = {f->url, f->headers, f->user_agent, size, f->bitrate, many_window(),
+                                  stopped, hungry, f, known_conns(f)};
+    if (!(f->many = evo_range_open(&cfg, 0)))
+        return 0;
+    evo_range_limit(f->many, FILE_PEEK);
+    f->peeking = f->size_told = 1;
+    f->size = size;
+    f->pos = 0;
+    f->said_at = now_s();
+    return 1;
 }
 
 /* They failed: `one` goes on, or is opened again by the caller. */
@@ -202,7 +290,7 @@ static void many_start(evo_file_io *f, double rate)
     if (av_opt_get(f->one, "location", AV_OPT_SEARCH_CHILDREN, &location) < 0)
         location = NULL;
     const evo_range_config cfg = {location ? (const char *)location : f->url, f->headers, f->user_agent,
-                                  f->size, f->bitrate, many_window(), stopped, hungry, f};
+                                  f->size, f->bitrate, many_window(), stopped, hungry, f, 0};
     f->many = evo_range_open(&cfg, from);
     av_free(location);
     if (!f->many) {
@@ -213,9 +301,9 @@ static void many_start(evo_file_io *f, double rate)
     }
     f->many_since = f->said_at = now_s();
     f->many_lead = lead;
-    host_of(f->url, s_slow_host);
-    s_slow_bitrate = f->bitrate;
-    s_slow_rate = by_then;
+    char host[128];
+    host_of(f->url, host);
+    evo_file_io_remember(host, f->bitrate, by_then, known_conns(f));
     evo_bt("nuvio: net: one connection brings %.1f Mbit/s, too slow for a file of %.1f - on over %d from byte %lld of %lld",
            rate / 1e6, (double)f->bitrate / 1e6, evo_range_first_conns(f->bitrate), (long long)from, (long long)f->size);
 }
@@ -273,6 +361,7 @@ static void say_numbers(evo_file_io *f, double t)
 static int given(evo_file_io *f, int n)
 {
     f->pos += n;
+    f->in_a_row += n;
     __atomic_fetch_add(&s_bytes, n, __ATOMIC_RELAXED);
     return n;
 }
@@ -293,6 +382,7 @@ static int file_read(void *opaque, uint8_t *buf, int size)
             }
         }
         if (f->many && !f->one) {
+            many_run(f);
             const int n = evo_range_read(f->many, buf, size);
             if (n > 0) {
                 const double t = now_s();
@@ -349,6 +439,7 @@ static int64_t file_seek(void *opaque, int64_t offset, int whence)
         return AVERROR(EINVAL);
     if (offset == f->pos)
         return offset;
+    f->in_a_row = 0;
     if (f->one) {
         const int near = offset > f->pos - FILE_NEAR && offset < f->pos + FILE_NEAR;
         const double t = now_s();
@@ -402,7 +493,7 @@ static char *header_lines(const char *headers)
     return av_asprintf("%s%s", headers, headers[n - 1] == '\n' ? "" : "\r\n");
 }
 
-evo_file_io *evo_file_io_open(const char *url, int64_t bitrate, const char *headers,
+evo_file_io *evo_file_io_open(const char *url, int64_t bitrate, int64_t size, const char *headers,
                               const char *user_agent, const AVIOInterruptCB *cb, int *rc)
 {
     *rc = AVERROR(ENOMEM);
@@ -424,6 +515,13 @@ evo_file_io *evo_file_io_open(const char *url, int64_t bitrate, const char *head
         return NULL;
     }
     __atomic_store_n(&s_bytes, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_running, 0, __ATOMIC_RELEASE);
+    if (many_first(f, size)) {
+        *rc = 0;
+        evo_bt("nuvio: net: a file of %.1f Mbit/s, %.1f GB: over %d connections from the start, as the last one from there",
+               (double)bitrate / 1e6, (double)f->size / 1e9, known_conns(f));
+        return f;
+    }
     *rc = one_open(f, 0);
     if (*rc < 0) {
         file_free(f);
