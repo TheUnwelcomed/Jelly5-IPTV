@@ -20,7 +20,7 @@ message:
 | JELLY5_LIVECUSHION_V2 | and on, while the rebuffers go on: a channel played directly to 6 s, then 8 s; a playlist (the server's remux or transcode) 3, 4, 6, then 8 s; each refill may wait twice its cushion. On 2026-11-29 Cartoon Network's feed came at about 0.6x real time all evening, and all three ways starved every 10-20 s on 3-4 s refills: on a feed that slow the wait is the same in total, and twice the cushion is half as many stops. The engine ends a refill early when a queue is full |
 | JELLY5_LIVECUSHION_V3 | a live refill that began in a pause of the feed gives itself its whole time again, once, when packets come back after a gap of 2 s or more. It let the player go at the first packet back with nothing held (`deadline packets=0 held_ms=0`), so the picture moved for a moment and the player stopped again: a second rebuffer for the same pause. On 2026-11-29 (Cartoon Network HD, its feed pausing for 8 to 17 s) nine refills ended so, played directly, through the server's remux and transcoded |
 | JELLY5_LIVECUSHION_V4 | a live channel keeps its refill step between stalls, one step down for every ten minutes without one, where it went back to the first after 120 s. On 2026-11-29 Cartoon Network West played directly stopped at 8, 444, 744 and 1171 s, each a "rebuffer #1" with a 2 s refill, where a phone and a browser, further behind live, play it through. Now each takes the next step, and the player ends up about as far behind live as they are. The rule is `app/src/live_cushion.h`, tested by `app/tests/host/livecushion.sh` |
-| JELLY5_LIVEHOLD_V1 | Settings, Direkte-TV, *Direkte-TV-buffer* (Live TV buffer): *Av*, 6, 12, 18 (the default), 24 or 30 s. A channel's picture starts once that much of it is held, and it plays that far behind what arrives from then on, as a phone or a browser does on the server's HLS (three segments behind the newest, 18 s with Jellyfin's 6 s segments). Jelly5 started on 2 to 3 s: Cartoon Network West, which a phone and a browser played through, held 7 to 13 s in Jelly5 on 2026-11-29 and stopped each time its feed paused for longer than that. Where the feed brings a head start (a provider's connection begins some 20 s back and sends that at once: in 20 of 37 channel starts in the logs, 18 s had arrived within 10 s of the button) the wait is a few seconds; where it comes no faster than it airs, the start waits half the buffer at most, and not under the 8 s it always could, and the first pause makes up the rest, once. The same at a reopen, which joins the channel with nothing held. It needs nothing of the server and acts on a channel played directly and through the remux alike. The rule is `live_cushion::start_hold_us` and `start_wait_ms`, tested by `app/tests/host/livecushion.sh` |
+| JELLY5_LIVEHOLD_V1 | Settings, Direkte-TV, *Direkte-TV-buffer* (Live TV buffer): *Av* (the default), 6, 12, 18, 24 or 30 s. A channel's picture starts once that much of it is held, and it plays that far behind what arrives from then on, as a phone or a browser does on the server's HLS (three segments behind the newest, 18 s with Jellyfin's 6 s segments). Jelly5 started on 2 to 3 s: Cartoon Network West, which a phone and a browser played through, held 7 to 13 s in Jelly5 on 2026-11-29 and stopped each time its feed paused for longer than that. Where the feed brings a head start (a provider's connection begins some 20 s back and sends that at once: in 20 of 37 channel starts in the logs, 18 s had arrived within 10 s of the button) the wait is a few seconds; where it comes no faster than it airs, the start waits half the buffer at most, and not under the 8 s it always could, and the first pause makes up the rest, once. The same at a reopen, which joins the channel with nothing held. It needs nothing of the server and acts on a channel played directly and through the remux alike. The rule is `live_cushion::start_hold_us` and `start_wait_ms`, tested by `app/tests/host/livecushion.sh` |
 | JELLY5_LIVERETRY_V1 | a channel whose first open fails at once (within 5 s) is asked for once more, 1.5 s later, before the error shows. On 2026-11-29 the first play after a restart got HTTP 500 from the server in 0.7 s; asked for again 3 s later, it played in 1.3 s |
 | JELLY5_LIVETIMEOUT_V2 | a live channel played directly waits 20 s for its next bytes before its connection reconnects, not 5 s (FFmpeg's `rw_timeout` and tcp's own `timeout`, which its reads wait for). On 2026-11-29 Cartoon Network's feed paused for 5 to 11 s at a time and then caught up in a burst, while the stack's proxy saw nothing wrong. Each pause past 5 s was a reconnect, and a reconnect starts 20000 bytes before the end of what the server has, which in a pause is where the old connection was: it brought nothing sooner, only those bytes again. That was four to five splices a minute, the hardware decoder refusing keyframes after five, and *Automatisk* over to the server's remux after three. The open and the probe keep their 12 s deadlines; a playlist keeps 5 s |
 | JELLY5_HWWATCH_V2 | the hardware decoder watchdog counts the keyframes the decoder refuses: two refused and 2 s without a picture reopen the stream on the software decoder, where it waited 20 s |
@@ -36,6 +36,11 @@ message:
 | JELLY5_LIVEREMUX_V6 | a channel's remux is asked for without the *Maks kvalitet* cap: it is asked for to have the channel's own video copied. The cap still holds for a channel asked for without the remux (the switch *Av*), where the server transcodes what is over it as before. With the cap, a channel whose source says more than it (an M3U tuner's channel often says 20 Mbit/s) came back as a 720p transcode, 5 of the 15 remuxes asked for from 2026-11-29 on (`Transcode ContainerBitrateExceedsLimit`, Cartoon Network HD and Boomerang), 6 to 12 s to start and made on the server's processor. Tested by `app/tests/host/routes.sh` |
 | JELLY5_LIVEOUTAGE_V1 | a channel played through the server's remux waits out the server's outages: a playlist reload or a segment whose connection is refused, reset, timed out or answered with a 5xx is asked for again every second, for up to 30 s in all for one outage, while the picture plays on from what is held; a stop ends the wait at once, and an answer from the server (a 404, a refused token) is not waited for and ends the outage. After the 30 s every open fails at once again, so the player says the connection was lost as before, half a minute later. The server's address refused every connection for 10 to 14 s at least six times between 2026-11-29 19:32 and 2026-11-30 01:29. The direct stream cannot ride that over (Jellyfin starts a reconnected live stream at its live point: +8.10 s on Cartoon Network HD, +10.58 s on Cartoon Network West), but the remux keeps its last 40 segments, and on 2026-11-29 one fetched the 17.5 s it had missed in a 13.8 s outage and played on where it was. The rule is `app/engine/media/include/evo_live_outage.h`, tested by `app/tests/host/liveoutage.sh` |
 | JELLY5_LIVEDEEP_V1 | the first open of a channel's remux starts at the oldest segment its playlist holds (FFmpeg's `live_start_index` 0), not three from the end: with 1 s segments that was a 3 s cushion, and a remux went over to mid-play stopped 3.4, 9.8 and 10.5 s in (2026-11-29). A remux started with the channel (*Alltid*) has the provider's opening backlog in its playlist (the stack's proxy logged new connections starting 6 to 29 s back; direct play held 13 to 14.5 s within seconds of opening), and that is now the cushion, as a phone keeps one. A reopen joins near the live point as before, rather than show again what was seen |
+| JELLY5_MANYCONN_V1 | Settings, Avspilling, *Flere tilkoblinger* (Several connections): *Automatisk* (the default) or *Av*. A film or an episode played directly that one connection is too slow for is read over several at once. The console grants a connection a 512 KB receive window however much is asked for, and TCP carries one window a round trip: 26 Mbit/s from a server 160 ms away. On 2026-12-23 a 1080p Blu-ray remux of 41.9 Mbit/s played directly got 26.2 over its one connection and stopped to buffer three times in 81 s; a phone, whose window grows to several MB, plays the same file. A play starts on the one connection as always. When the player has waited for it more than half of a second (three seconds for a file under 25 Mbit/s) and got less than twice what the file plays at, the file goes on in chunks over 2 to 6 connections that stay open from one chunk to the next, while the one brings what is just ahead, so nothing waits for them. When the several fail it is back to one at the same byte. A server near enough never sees a second connection, and live TV, transcodes, music and files under 10 Mbit/s are read as before. The reader is `evo_range_io.c`, what FFmpeg reads through is `evo_file_io.c`; tested by `app/tests/host/rangeio.sh` and `fileio.sh` against a server a round trip away that breaks off, stalls, refuses and goes away: every packet as from the disk. `fileio.sh play` plays such a film over such a line in real time, as the player does: 4 stops and 44 s of waiting in 80 s of film over one connection, none over several |
+| JELLY5_DOVIRANGE_V1 | a Dolby Vision profile 8 file whose compatibility id is 6 (a Blu-ray's HDR10, which many a 4K remux carries) plays directly. Jellyfin 10.11 calls it `DOVIInvalid`, and the device profile did not list that, so the server encoded every such file (`VideoRangeTypeNotSupported`). Its base layer is HDR10 as any profile 8.1's; Jelly5 reads Emby's 6 so already |
+| JELLY5_WHY_V1 | the L3 panel's *Hvorfor* (Why) says in words why the server converts a title, a line for each reason, and names the *Maks kvalitet* setting when that is it (*Over Maks kvalitet (20 Mbit/s)*). It showed the server's own `ContainerBitrateExceedsLimit`. `app/src/app/transcode_why.cpp`, tested by `app/tests/host/transcodewhy.sh` |
+| JELLY5_FRESH_V1 | what is added to the library while Jelly5 is open shows without starting it again. The home rows were asked for at sign-in, after a playback and after a mark or a favourite, the grids after a playback, and the server's `LibraryChanged` message was not listened to. Now that message, on the socket Jelly5 has open for a phone's commands anyway, has the home rows, the grids (Filmer, Serier and the libraries opened over them), a series' page and the search's results asked for again, 2 s after the last such message and never more often than every 15 s; the server sends it up to half a minute after the last title a scan added. What it could not say (the socket was down, the console slept, a long scan is still under way) is found as well: rows older than five minutes are asked for again while they are looked at, and rows older than a minute as a tab is opened. What comes is swapped in where it is: the focus stays on its title, a grid stays where it was on the screen, and nothing is drawn again when nothing is new. When to ask is `app/src/app/fresh.h`, tested with the socket's messages by `app/tests/host/fresh.sh` |
+| JELLY5_USEARCH_V1 | Søk (Search): *Søk hos indeksene* (Search the indexers), a button under the keyboard, on a server with *Unwelcomed Search*, the (private) Unwelcomed IPTV stack's Jellyfin plugin, and for the users it is for. It looks for the typed title at the server's indexers; what they have comes in as each answers, the most seeders first (□ another order, △ another kind, ☰ whether a copy goes to the server too), ✕ sends one, and the row says how that went. *Sendt i det siste* (Sent lately), the second page and what the button opens without a title, shows how each gets on, and opens it once it is in the library. All of it goes through the plugin's own routes with the viewer's Jellyfin sign-in; Jelly5 knows no indexer and no address of the stack. On a server without the plugin, on Emby, and for a user it is not for there is no button. The requests are `app/src/jf/indexers.cpp`, the sheet `app/src/ui/indexer_sheet.cpp`; tested by `app/tests/host/indexers.sh`. In the button's end live the stack's jellyfish and a small console of no make (`app/src/ui/jelly.cpp`): it does as it pleases, starts at a key, and takes the console out when the button has the focus. It is worked out, not played back, and drawn as lines and light (`app/src/gfx/gfx_vector.h`), at most some 115 draws a frame, and 0.3 ms of a PC's processor to work out; `app/tests/host/jelly.sh` lives an hour of its life and looks at everything it draws |
 
 V5 to V8, AVSTART_V1, SPLICE_V1, HWWATCH_V2 to V5, PICSIZE_V1, LIVECUSHION_V1 to V4, LIVETIMEOUT_V2, LIVEOUTAGE_V1 and LIVEDEEP_V1 act only where the late-picture skip does: live TV,
 as Settings, Direkte-TV, *Hopp over sene bilder* says. With it *Av* (Off) the player plays as Jelly5 0.9.0 does.
@@ -44,8 +49,10 @@ again: on a feed that pauses often it cut connections that would have gone on, a
 a splice. V2 goes the other way.)
 
 LIVEREMUX_V1 to V6 are a switch of their own; with it *Av* (Off) a channel plays as in Jelly5 0.9.0.
-LIVEHOLD_V1 is a third: *Av* starts a channel on the 2 to 3 s it always did. All three are in Settings'
-Direkte-TV section (Live TV), in every build; Diagnostikk keeps the log's.
+LIVEHOLD_V1 is a third: *Av*, as it is at first, starts a channel on the 2 to 3 s it always did (a long test
+of the version without it, on 2026-12-23, found live TV steady as it was). All three are in Settings'
+Direkte-TV section (Live TV), in every build; Diagnostikk keeps the log's. MANYCONN_V1 has its own in
+Avspilling (Playback); with *Flere tilkoblinger* *Av* a film is read as in Jelly5 0.9.0.
 
 Everything else is upstream Jelly5, unchanged. Build it the usual way (`app/scripts/build.sh`); the
 diagnostic log is opt-in at build time and not meant for a release build.
@@ -80,7 +87,9 @@ put under your home folder.
 `bash scripts/check.sh` does that and checks all that can be checked without the console: the host tests
 that need no server, then the build, then the built app (warnings the build did not have before, the
 kernel imports, the package's integrity, the title's parameters, and that the app holds this revision's
-code). It ends with one line per check, and says not to install a build that failed one.
+code). It ends with one line per check. A test that fails, or that the host cannot run, does not keep the
+build from being made; only a build that is not whole is not to be installed. All it says is also in
+`toolchain/logs/check.log`.
 
 Close Jelly5 with the PS button before deploying. The log is `/data/evoplayer/jelly5-diag.log` (over
 FTP).
@@ -94,8 +103,12 @@ FTP).
 - *Pakk om på serveren* (Remux on the server): below, after these tests.
 - *Direkte-TV-buffer* (Live TV buffer): *Av*, 6, 12, 18, 24 or 30 s, from the next channel. How much of a
   channel is held before its picture starts, and how far behind live it then plays (LIVEHOLD_V1). 18 s
-  is what a phone or a browser keeps; *Av* for a tuner whose signal never pauses, where it only makes a
-  channel change slower.
+  is what a phone or a browser keeps, for a channel whose feed pauses; *Av*, as it is at first, changes
+  channels sooner.
+
+**Settings, Avspilling** (Playback):
+
+- *Flere tilkoblinger* (Several connections): *Automatisk* or *Av*, from the next playback (MANYCONN_V1).
 
 **Settings, Diagnostikk** (Diagnostics; a diagnostic build only):
 
@@ -154,6 +167,15 @@ What to read in the log:
   (LIVETIMEOUT_V2). A pause in the feed is then a `starving ... rebuffer` with no `IO error: Operation
   timed out` or `Will reconnect at` before it, and `buf=` in the next 5-s line jumps when the burst
   comes. `Will reconnect at` on a channel played directly now means 20 s with nothing.
+- `nuvio: net: a file of 41.9 Mbit/s, 45.6 GB: over one connection, and over several where that is too
+  slow` as a film opens, then, where it is, `nuvio: net: one connection brings 26.4 Mbit/s, too slow for a
+  file of 41.9 - on over 4 from byte ...` about a second later (MANYCONN_V1). `net=4/92.3` at the end of the line every 5 s: the connections, and the
+  Mbit/s they bring (the film's own once the buffer is full); `net=0/...` for what is not read this way.
+  `several connections failed at byte ... (why) - on over one`: it went back; `, for the rest of this
+  file` when the server itself refused.
+- `remote: the library changed: 3 added, 0 gone, 1 updated` when the server says so, and `jelly5: asking
+  for what is new (the library changed)` 2 s later (FRESH_V1); `(the rows are old)` where only time had
+  passed. `remote: listening` must come before either: without the socket there is only the second.
 - `live: open <channel> LiveStreamId=... utc=...` and `live: stop LiveStreamId=... utc=...`: the
   channel's stream by the id Jellyfin and the stack's helpers log it under (`clean-transcodes2.sh`
   writes `LiveStreamId=...` too); grep both logs for it. utc= is the console's clock in epoch seconds
@@ -211,6 +233,27 @@ What to read in the log:
    soon after a `deadline` start, makes up what was short). Five channel changes: none takes more than
    about 10 s longer than with the buffer *Av*. Then *Av* for one open: no `the picture starts once`
    line, `target_ms=2000` (3000 through the remux), as before.
+
+11. **A film that stopped to buffer** (MANYCONN_V1): the film of 2026-12-23, or any of 40 Mbit/s or more,
+   *Maks kvalitet* on *Automatisk (maks)*, *Flere tilkoblinger* on *Automatisk*, ten minutes. Pass: the L3
+   panel says *Direktespilling* and *Nettverk* (Network) `4 tilkoblinger` or more with more Mbps than
+   *Beholder* (Container) until the buffer is full; *Buffer* climbs to 30 s; *Rebuffringer* stays 0. Then
+   skip 30 s ahead three times, jump to the middle, pause for two minutes and go on: it plays on each
+   time within a few seconds. Then a second film, and one resumed in the middle. Then *Flere
+   tilkoblinger* to *Av* for one minute of the same film: no `nuvio: net:` line, and it stops to
+   buffer as before.
+12. **A 4K film that the server converted** (DOVIRANGE_V1, WHY_V1): the L3 panel's *Metode* reads
+   *Direktespilling*. If it still reads *Transkodet av serveren*, *Hvorfor* says why, in words.
+13. **Something new in the library** (FRESH_V1): stay on the home screen while a film is added on the
+   server. Pass: within about a minute of Jellyfin having it, it is first in its *Nylig lagt til* row, and
+   what had the focus still has it. The same on Filmer, sorted by *Nylig lagt til*: at the top it appears
+   first; further down the grid does not move. Then put the console in rest mode, add another, and wake
+   it: it is there within a minute or two.
+14. **Unwelcomed Search** (USEARCH_V1): Søk, a title, down to *Søk hos indeksene*, ✕. Pass: results within a
+   few seconds and more of them as the slower indexers answer, the focus staying on its row; ✕ on one:
+   *Sender …*, then *Sendt*; R1: it is first in *Sendt i det siste*, and once it is in the library ✕ opens it
+   there. As a user the plugin is not for there is no button. Then leave Søk open for five minutes with the
+   jellyfish in sight: the menus stay as quick as before.
 
 The log with the time of each step is the most useful thing to keep; a failed step is worth an issue.
 

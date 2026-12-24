@@ -38,11 +38,14 @@ Jelly5 brings your Jellyfin or Emby library to the PS5 as a real app: a fast, sh
 
 ## What's different from Jelly5
 
-Jelly5 0.9.0 (2026-11-29) plus two changes, both in the player and its media engine. Each is marked in the code with its tag, and each commit message carries the measurement behind it.
+Jelly5 0.9.0 (2026-11-29) plus changes to the player and its media engine, the ones that matter most below and all of them in [`IPTV-PATCHES.md`](IPTV-PATCHES.md). Each is marked in the code with its tag, and each commit message carries the measurement behind it.
 
 | Tag | What it changes | What it fixed, as measured |
 | --- | --- | --- |
 | `JELLY5_AVLATE_V1–V4` | On a live TV channel, a picture that has been more than 0.15 s behind the sound for 0.35 s is skipped and the next decoded at once. V4: live streams only; films, episodes, music and recordings are never skipped. V3: two in a row, then one shown (the picture on screen is the decoder's own memory, and a longer run overwrote it); the skipping stands down when the pictures cannot come faster than the sound plays (a decoder that cannot keep up, such as AV1 on the CPU) for 5 s, then longer each time; it waits while a jump in the sound's timestamps has not been heard yet; it starts over after a seek or a pause; and the presentation clock moves with the picture when a run ends, so what was gained is kept. | After a reconnect the picture stayed 0.4 s behind the sound for the next 18 minutes (−0.4 to −0.9 s after rebuffers); nothing else in Jelly5 brings it back. V2's 0.35-s hold stops false skips on 60 fps channels, whose sound clock moves in steps. V3 answers what Jelly5 left V1/V2 out for (1 picture in 13 with a slow decoder; no reset on a seek) and what a review of it found since, each checked in a model of the player (`app/tests/host/lateskip.sh`). **V3 has not been run on a console yet:** [the test](IPTV-PATCHES.md#console-test-for-v3). |
+| `JELLY5_MANYCONN_V1` | A film or an episode played directly that one connection is too slow for is read over up to six at once, in chunks, while the first goes on until they are there. It starts by itself, only where it is needed (Settings, *Several connections*). | The console grants 512 KB in flight per connection: 26 Mbit/s from a server 160 ms away. A Blu-ray remux of 41.9 Mbit/s played directly stopped to buffer three times in 81 s, where a phone played it. In the host test's model of that line: 4 stops in 80 s of film with one connection, none with several. |
+| `JELLY5_FRESH_V1` | What is added to the library while Jelly5 is open shows by itself: on the home screen, in the grids, on a series' page and in search results, without moving what has the focus. | The server's word that the library changed was not listened to: a new title showed after a playback or a restart. |
+| `JELLY5_USEARCH_V1` | *Search the indexers*, under the keyboard in Search, on a server with TheUnwelcomed's own Unwelcomed Search plugin, for the users it is for: look for a title at the server's indexers, send one, and see how it gets on until it opens in the library. | New here. Without the plugin there is no trace of it. |
 | `JELLY5_AVDIAG_V1` | Opt-in diagnostic build (`JELLY5_AVDIAG=1 scripts/build.sh`): the engine's log on the console at `/data/evoplayer/jelly5-diag.log`, every 5 s with the console's clock, both media clocks and the offset between them as the player reads it, the late skips so far, and every starvation. Settings has a *Diagnostikk* section in this build: the log on or off (on at first), the late-picture skip as live TV only (as without the switch), all playback, or off, for an A/B test without a second install, a mark to put in the log, and the log emptied. Channel opens and stops are logged with their LiveStreamId and the console's clock, to put the log next to the IPTV stack's. | Not for a release build: the file grows while the app runs (~100 KB an hour). It is how the clock problems above were read from the player's side. |
 
 ### Already in Jelly5
@@ -57,7 +60,7 @@ Measured and fixed here first, then taken into Jelly5 on 2026-11-26 with TheUnwe
 | `JELLY5_PPCLOCK_V1` | The presentation timeline re-anchors on a frame more than 100 ms early, or more than 800 ms late after nothing has been shown for that long. | After a sound jump the picture ran at about 10 frames a second with every second frame missing (4,009 frames skipped in 4.5 minutes); after a rebuffer the old recovery first dropped 20 frames. |
 | `JELLY5_HWWATCH_V1` | The hardware-decoder watchdog reopens on the software decoder only if a keyframe went in during its 6 silent seconds. | A reconnect lands mid-GOP; during a provider's pause the next keyframe was more than 6 s away, the watchdog declared the decoder dead, and the channel restarted from the beginning ("started and instantly restarted"). Jelly5 added a limit: 20 s with no picture reopens regardless, for a stream that never marks its keyframes. |
 
-[`IPTV-PATCHES.md`](IPTV-PATCHES.md) lists the same in short, with the console test for V3.
+[`IPTV-PATCHES.md`](IPTV-PATCHES.md) lists every change in short, with the console tests.
 
 ## How it was found
 
@@ -74,6 +77,7 @@ The same work fixed what the server sends, in that stack and not in this app: ti
 - Home with a hero, *Continue watching*, *Next up*, *Recently added*, recommendations and genres
 - Title pages with logo art, cast, seasons and episodes, trailers, extras and theme music, and *Tilfeldig* (shuffle) on a series: a random episode, then the rest of the series in random order
 - Movie, TV and music libraries with sorting, filters and A–Z jumping, and search across everything
+- What is added on the server shows while Jelly5 is open, without starting it again
 - Several users and servers, a screensaver from your own backdrops, and a liquid-glass look throughout
 - In all 27 of the PS5's system languages, following the PS5's language (or a choice in Settings): English, Norwegian, German, French, Spanish, Italian, Portuguese, Dutch, Swedish, Danish, Finnish, Polish, Czech, Hungarian, Romanian, Greek, Russian, Ukrainian, Turkish, Arabic, Japanese, Korean, Chinese (Traditional and Simplified), Thai, Vietnamese and Indonesian
 
@@ -87,6 +91,7 @@ The same work fixed what the server sends, in that stack and not in this app: ti
 - Resume and watched state synced with the server, and a maximum quality per server
 - A dropped connection picks up where it broke, without stopping the film
 - A read-ahead buffer of 30 seconds to 5 minutes, for networks that come and go
+- A high-bitrate film from a server far away is read over several connections at once when one is too slow
 
 **Live TV**
 - Your server's channels (IPTV/M3U or a tuner) in a programme guide: what's on now and next, filters for favourites, films, sport, news, kids and series, and a line where it is now

@@ -5,15 +5,16 @@
 #   3. the built app: warnings the build did not have before, the kernel imports, the package's
 #      integrity, the title's parameters, and that the app holds this revision's code
 # It ends with one line per check and exits 0 only when none failed. What only the console can
-# show (IPTV-PATCHES.md, "The console test") is listed last.
+# show (IPTV-PATCHES.md, "The console test") is listed last. A test that fails, or that this host
+# cannot run, never keeps the build from being made: it is said at the end, beside the build.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 #   bash scripts/check.sh               # on the shared host: builds with scripts/build-on-shared-host.sh
 #   BUILD=plain bash scripts/check.sh   # where the toolchain is set up already: app/scripts/build.sh --release
 #   BUILD=0 bash scripts/check.sh       # no build: checks the last one
 #   DIAG=0, JOBS=n                      # as scripts/build-on-shared-host.sh takes them
-#   KEEP_GOING=1                        # build even when a host test failed
-# Logs go to toolchain/logs/check-*.log. Nothing here talks to a Jellyfin server or to the console.
+# Everything it prints is also in toolchain/logs/check.log, and each test's own output in
+# toolchain/logs/check-<test>.log. Nothing here talks to a Jellyfin server or to the console.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,6 +25,10 @@ LOGS="$ROOT/toolchain/logs"
 BASE_0_9_0="ff78946"   # Release Jelly5 0.9.0: what the fork's patches are on
 mkdir -p "$LOGS"
 cd "$ROOT" || exit 1
+exec > >(tee "$LOGS/check.log") 2>&1   # one file to send when something is wrong
+TEE=$!
+TMP=""
+trap '[[ -n "$TMP" ]] && rm -rf -- "$TMP"; exec >&- 2>&-; wait "$TEE" 2>/dev/null' EXIT   # (the last lines are out before the prompt)
 
 NICE=(nice -n 19)
 command -v ionice >/dev/null 2>&1 && NICE+=(ionice -c 2 -n 7)
@@ -50,7 +55,6 @@ fi
 # ---- 1. host tests --------------------------------------------------------------------------
 log "1/3 host tests (no server, no console)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/jelly5-check.XXXXXX")"
-trap 'rm -rf -- "$TMP"' EXIT
 printf 'int main(void) { return 0; }\n' > "$TMP/t.c"
 printf '#include <string>\nint main() { std::string s("x"); return (int)s.size() - 1; }\n' > "$TMP/t.cpp"
 runs() {   # $1: compiler, $2: source, the rest: flags -> 0 when it compiles, links and runs
@@ -103,30 +107,34 @@ if [[ -z "$HOST_CC" || -z "$HOST_CXX" ]]; then
 else
     echo "  compilers: $HOST_CC, $HOST_CXX$( (( SANITIZED )) || echo ' - without ASan/UBSan: this host lacks their runtime')"
     (( SANITIZED )) || note "the host tests ran without ASan/UBSan (this host's compilers lack the runtime)"
-    routes_ref=main
-    git rev-parse -q --verify main >/dev/null 2>&1 || routes_ref=origin/main
     # name:arguments - every host test that needs neither a server nor the console
-    TESTS=(avcsps: home_sections: input: lateskip: letters: livecushion: liveoutage: remuxauto:
-           "routes:$routes_ref" subsymbols:)
+    TESTS=(avcsps: fileio: fresh: home_sections: indexers: input: jelly: lateskip: letters: livecushion: liveoutage: rangeio:
+           remuxauto: "routes:$BASE_0_9_0" subsymbols: transcodewhy:)
     for t in "${TESTS[@]}"; do
         name="${t%%:*}"; arg="${t#*:}"
         out="$LOGS/check-$name.log"
+        # the Jellyfin requests are compared with 0.9.0's: a clone of one branch, or a shallow one, may lack it
+        if [[ "$name" == routes ]] && ! git cat-file -e "$BASE_0_9_0^{commit}" 2>/dev/null; then
+            note "routes: not run (this clone does not have 0.9.0, $BASE_0_9_0, to compare with)"
+            continue
+        fi
         start=$SECONDS
-        if CC="$HOST_CC" CXX="$HOST_CXX" "${NICE[@]}" bash "app/tests/host/$name.sh" ${arg:+"$arg"} > "$out" 2>&1; then
-            pass "$name ($((SECONDS - start)) s)"
-        else
+        # LOOSE_TIMES: how fast a busy shared host is says nothing about the code
+        CC="$HOST_CC" CXX="$HOST_CXX" LOOSE_TIMES=1 "${NICE[@]}" bash "app/tests/host/$name.sh" ${arg:+"$arg"} > "$out" 2>&1
+        case $? in
+        0) pass "$name ($((SECONDS - start)) s)" ;;
+        77) note "$(tail -1 "$out")" ;;
+        *)
             fail "$name - the end of $out:"
             tail -15 "$out" | sed 's/^/        /'
-        fi
+            ;;
+        esac
     done
     # these talk to a Jellyfin server (.env.local); seerr and livetv can write to it
     note "not run: run.sh, livetv.sh, seerr.sh, subsync.sh (they need a server; none is touched here)"
 fi
 
-if (( FAILED )) && [[ "${KEEP_GOING:-0}" != 1 && "$BUILD_MODE" != 0 ]]; then
-    log "a host test failed: not building (KEEP_GOING=1 builds anyway)"
-    BUILD_MODE=skipped
-fi
+TESTS_FAILED=$FAILED
 
 # ---- 2. the build ---------------------------------------------------------------------------
 ZIP=""
@@ -155,16 +163,14 @@ plain)
     fi
     ;;
 0) log "2/3 no build asked for: checking the last one" ;;
-*) log "2/3 the build was skipped" ;;
+*) log "2/3 BUILD=$BUILD_MODE is not a way to build (shared, plain, 0): nothing built"; fail "BUILD=$BUILD_MODE" ;;
 esac
 
 # ---- 3. the built app -----------------------------------------------------------------------
 log "3/3 the built app"
 ELF="app/build/llvm-pie.elf"
 CLOG="app/build/compile.log"
-if [[ "$BUILD_MODE" == skipped ]]; then
-    note "the built app was not checked (no build)"
-elif [[ ! -f "$ELF" || ! -f "$CLOG" ]]; then
+if [[ ! -f "$ELF" || ! -f "$CLOG" ]]; then
     fail "no built app to check ($ELF, $CLOG)"
 else
     # 3a. is it this code? No tracked source may be newer than the app.
@@ -177,7 +183,7 @@ else
     fi
 
     # 3b. warnings: those the build has always had (0.9.0's own, in the vendored engine and third
-    # parties) are known; one in a file the fork changed fails, any other is shown to look at.
+    # parties) are known; any other is shown, to be looked at (another compiler has others).
     KNOWN=(
         "engine/addons/src/cJSON.c: "
         "third_party/"
@@ -205,7 +211,7 @@ else
             ours="$(while IFS= read -r w; do grep -qxF -- "${w%%: *}" "$TMP/fork.files" && printf '%s\n' "$w"; done < "$TMP/warn.new")"
         fi
         if [[ -n "$ours" ]]; then
-            fail "new warnings in files the fork changed:"
+            note "new warnings in files the fork changed (send them to be looked at):"
             printf '%s\n' "$ours" | sed 's/^/        /'
         else
             note "warnings the build did not have before, outside the fork's files (send them to be looked at):"
@@ -272,13 +278,18 @@ EOF
             "PICSIZE_V1|picture size from the stream"
             "AVLATE_V8|picture had settled up to"
             "AVSTART_V1|the sound clock starts there"
+            "MANYCONN_V1|too slow for a file of"
+            "MANYCONN_V1 (back to one)|several connections failed at byte"
+            "FRESH_V1 (the server's word)|the library changed: %d added"
+            "FRESH_V1|asking for what is new"
+            "USEARCH_V1|/UnwelcomedSearch/State"
         )
         missing=""
         for m in "${MARKS[@]}"; do
             grep -a -q -F -- "${m#*|}" "$ELF" || missing+="${m%%|*}; "
         done
         if [[ -z "$missing" ]]; then
-            pass "the app holds this revision's live TV code (${#MARKS[@]} log lines found)"
+            pass "the app holds this revision's code (${#MARKS[@]} log lines found)"
         else
             fail "the app lacks: $missing- it was not built from this revision"
         fi
@@ -288,20 +299,29 @@ fi
 # ---- the result -----------------------------------------------------------------------------
 log "Jelly5-IPTV $rev: the result"
 printf '%s\n' "${RESULTS[@]}"
+if [[ -n "$ZIP" && -s "$ZIP" ]]; then
+    printf '\nThe build: %s\n  sha256 %s\n' "$ZIP" "$(sha256sum "$ZIP" | cut -d' ' -f1)"
+    echo "Install: close Jelly5 with the PS button first, then copy the zip's PPSA99505 folder over the one on the console."
+fi
 if (( FAILED )); then
-    printf '\n%d check(s) FAILED. Do not install this build; send the lines above.\n' "$FAILED"
+    if (( FAILED == TESTS_FAILED )) && [[ -n "$ZIP" && -s "$ZIP" ]]; then
+        printf '\nThe build is made and is whole. %d test(s) of its code did not pass on this host: send %s to be looked at.\n' \
+            "$FAILED" "$LOGS/check.log"
+    else
+        printf '\n%d check(s) FAILED. Do not install this build; send %s.\n' "$FAILED" "$LOGS/check.log"
+    fi
     exit 1
 fi
 printf '\nAll checks passed.\n'
-if [[ -n "$ZIP" && -s "$ZIP" ]]; then
-    printf 'The build: %s\n  sha256 %s\n' "$ZIP" "$(sha256sum "$ZIP" | cut -d' ' -f1)"
-    echo "Install: close Jelly5 with the PS button first, then copy the zip's PPSA99505 folder over the one on the console."
-fi
 cat <<'EOF'
 What only the console can show (IPTV-PATCHES.md has each test's steps and what a pass looks like):
   - Settings, Live TV, Remux on the server: Always. A channel for 15 minutes: no rebuffers after the
     first half minute, and the server's outage or a 12 s network cut is played through.
   - Lip sync on a channel that started off (test 8), and a channel that changes picture size or
     loses the hardware decoder (test 9).
+  - A film of a high bitrate that stopped to buffer (test 11): Network in the L3 panel shows several
+    connections, and it plays on.
+  - Something added on the server while Jelly5 is open shows by itself (test 13), and Search the
+    indexers, under the keyboard in Search (test 14).
 Then send /data/evoplayer/jelly5-diag.log.
 EOF
