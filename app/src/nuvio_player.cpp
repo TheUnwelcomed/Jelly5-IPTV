@@ -1664,13 +1664,26 @@ extern "C" void nuvio_player_run(const char *json)
              * (a link that cannot sustain the bitrate wants more cushion per
              * stop, not more stops).
              */
+            /* JELLY5_JUMP_V1: after a jump the queue is empty because the new place is on its
+             * way, not because the line fell behind. Counted as a stall it held each jump back
+             * for more film than the one before, 3 s of it and then 6 (2026-12-24: 2.4 and
+             * 3.2 s to a picture, 1.7 where no stall was seen). The pictures between the
+             * keyframe and the place jumped to are decoded as they come, and once they are
+             * through a wait is for one second of film, and is no stall of the line. */
+            const bool run_up = g_pp_pb.active && g_pp_pb.seek_discarding;
+            if (run_up || evo_demux_seek_busy())
+                s.jump_until = now + 3.0;
             const bool starving = s.started && !s.st.paused && !pb_prebuffer_hold &&
                                   !evo_pb_is_eof() && video_stream_index >= 0 && vq == 0 &&
-                                  !evo_demux_seek_busy() && !s_osd.post_play_active();
+                                  !evo_demux_seek_busy() && !(run_up && !s.req.live) && !s_osd.post_play_active();
             if (!starving) {
                 s.vq_empty_since = 0;
             } else if (s.vq_empty_since == 0) {
                 s.vq_empty_since = now;
+            } else if (now - s.vq_empty_since >= 0.15 && !s.req.live && now < s.jump_until) {
+                evo_demux_rebuffer(1000000, 20000);
+                evo_bt("nuvio: after the jump to %.1f: waiting for a second of film", s.st.position);
+                s.vq_empty_since = 0;
             } else if (now - s.vq_empty_since >= 0.15) {
                 static const int64_t kRefillUs[] = {3000000, 6000000, 10000000};
                 /* JELLY5_LIVECUSHION_V4 (live_cushion.h): a live channel keeps its step,

@@ -271,9 +271,33 @@ static const evo_pcm_t *next_output_block(double *media)
  * clock with audio_clock_shift; not in it, which is rule 5's jump in the
  * sound's timestamps (evo_late_skip.h) and this is not one: it holds from
  * the first sample heard.
+ *
+ * JELLY5_AVSTART_V2: films. Their first sound and first picture belong together,
+ * but the sound began when the first picture was out of the decoder, some 40 ms
+ * before the pictures were moving. On 2026-12-24 a 4K film played with the sound
+ * that much ahead from its start to its end (the 5-s line said av=-0.10), and in
+ * step after one of three jumps in it (-0.01). Nothing brings a film's picture back
+ * (evo_late_skip.h is for live TV), so now it starts right: the sound waits for the
+ * second picture. The first block is heard as soon as it is handed over, the port
+ * being empty, and the clock counts two blocks at once then (4096 samples, 85 ms):
+ * a film in step reads av=-0.05 or so. (Silence to fill the port with first would
+ * put that right on paper, and the sound 0.1 s late.)
  */
+#define EVO_AV_START_MOST_S 0.3     /* no second picture by then: a still, or a slow decoder */
 static long long s_av_start_shift = 0;
 static int s_av_start_done = 0;
+static double s_av_seen_at = 0.0;   /* when the first picture was first seen here */
+
+/* 1 while a film's sound is to wait. */
+static int av_start_waits(double video_rel)
+{
+    if (s_av_start_done || !evo_pb_late_skip_off())
+        return 0;
+    const double t = pp_clock_host_us() / 1e6;
+    if (s_av_seen_at <= 0.0)
+        s_av_seen_at = t;
+    return video_rel <= 0.0 && t - s_av_seen_at < EVO_AV_START_MOST_S;
+}
 
 static void av_start_align(void)
 {
@@ -307,13 +331,15 @@ void *audio_output_thread(void *arg) {
      */
     double video_rel_at_wait = -1.0;
     int    video_stuck_iters = 0;
-    s_av_start_done = 0;   /* JELLY5_AVSTART_V1 */
+    s_av_start_done = 0;   /* JELLY5_AVSTART_V1, V2 */
     s_av_start_shift = 0;
+    s_av_seen_at = 0.0;
     while (audio_thread_running) {
         /* JELLY5_AVSTART_V1: an open or a seek puts the picture's anchor back */
-        if (first_video_pts_seconds < 0.0 && s_av_start_done) {
+        if (first_video_pts_seconds < 0.0) {
             s_av_start_done = 0;
             s_av_start_shift = 0;
+            s_av_seen_at = 0.0;
         }
         /*
          * Hold output while a seek is still discarding video.
@@ -372,8 +398,16 @@ void *audio_output_thread(void *arg) {
                     usleep(2000);
                 continue;
             }
-            if (video_stream_index >= 0)
+            if (video_stream_index >= 0) {
+                if (av_start_waits(video_rel)) {   /* JELLY5_AVSTART_V2 */
+                    if (jelly5_bs_active())
+                        sceAudioOutOutput(audio_handle, jelly5_bs_silence());
+                    else
+                        usleep(2000);
+                    continue;
+                }
                 av_start_align();   /* JELLY5_AVSTART_V1, before the first block */
+            }
 
             /*
              * Hold audio back when it gets more than half a second ahead of
@@ -435,9 +469,9 @@ void *audio_output_thread(void *arg) {
              * bitstream above does. The decoded blocks played on while the picture
              * stood, until the wait above caught the sound 0.5 s ahead (2026-11-29,
              * Nicktoons: the picture 0.09 s behind as a rebuffer began, 0.46 s after
-             * it, and 7 frames skipped to catch up). Where the late-picture skip acts
-             * (live TV; its Settings switch): silence, the clock where it stood. */
-            if (pb_prebuffer_hold && !evo_pb_late_skip_off()) {
+             * it, and 7 frames skipped to catch up). So: silence, the clock where it
+             * stood. (V9: films too. Theirs is not caught up afterwards at all.) */
+            if (pb_prebuffer_hold && video_stream_index >= 0) {
                 sceAudioOutOutput(audio_handle, silence);
                 continue;
             }
