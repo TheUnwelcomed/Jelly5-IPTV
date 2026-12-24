@@ -701,6 +701,9 @@ static void tune_load(void)
 /* Set around an on-demand 4K bring-up of a shallow-pipeline (10-bit) slot;
  * 0 = use the descriptor's own depth. See the resize path. */
 static int s_depth_override = 0;
+/* JELLY5_VDECLEVEL_V1: the level the stream being opened says it is of (HEVC: x30), 0 not. 5.1 is what
+ * a 4K slot is made for, and it ends at 64 pictures of 4K a second: one of 100 or 120 says 5.2. */
+static int s_stream_level = 0;
 
 static int slot_bringup(struct dec_slot *s, const nat_codec_desc *d,
                         int w, int h, const char **stage)
@@ -746,6 +749,9 @@ static int slot_bringup(struct dec_slot *s, const nat_codec_desc *d,
     if (d->codec_type == SCE_VIDEODEC2_CODEC_HEVC && (int64_t)w * h > 8912896 &&
         g_tune.level4k <= 0)
         config.max_level = 183;
+    if (d->codec_type == SCE_VIDEODEC2_CODEC_HEVC && (w > 1920 || h > 1088) && g_tune.level4k <= 0 &&
+        s_stream_level > (int)config.max_level && s_stream_level <= 186)
+        config.max_level = s_stream_level;
     config.max_width            = w;
     config.max_height           = h;
     config.max_dpb_frames       = g_tune.dpb > 0 ? g_tune.dpb
@@ -2103,7 +2109,16 @@ evo_vdec_native *evo_vdec_native_open(const evo_vdec_open_params *p)
         const int deepen = d->pipeline_depth < DECODE_INPUT_QUEUE_DEPTH &&
                            (w > 1920 || h > 1088);
         s_depth_override = deepen ? DECODE_INPUT_QUEUE_DEPTH : 0;
+        s_stream_level = par->codec_id == AV_CODEC_ID_HEVC ? par->level : 0;
         int rc = slot_bringup(slot, d, w, h, &stage);
+        if (rc != 0 && !out_of_room(stage) && s_stream_level > d->level_4k) {
+            note("EVO vdec native: %s %dx%d: refused for level %d at [%s] rc=0x%08x - as level %d", d->tag, w, h,
+                 s_stream_level, stage, (unsigned)rc, d->level_4k);
+            s_stream_level = 0;
+            slot_teardown(slot);
+            stage = "?";
+            rc = slot_bringup(slot, d, w, h, &stage);
+        }
         while (rc != 0 && out_of_room(stage)) {     /* JELLY5_VDECROOM_V1 */
             note("EVO vdec native: %s %dx%d: no memory at [%s] rc=0x%08x", d->tag, w, h, stage, (unsigned)rc);
             if (!put_one_away(slot))
@@ -2121,7 +2136,7 @@ evo_vdec_native *evo_vdec_native_open(const evo_vdec_open_params *p)
             rc = slot_bringup(slot, d, w, h, &stage);
             s_shallow = rc == 0;
         }
-        s_depth_override = 0;
+        s_depth_override = s_stream_level = 0;
         if (rc == 0) {
             slot->ready = 1;
             note("EVO vdec native: on-demand resize %s to %dx%d OK", d->tag, w, h);
