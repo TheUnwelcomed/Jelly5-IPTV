@@ -450,6 +450,8 @@ struct Session {
         double vq_empty_since = 0;        /* underrun watch */
     int rebuffers = 0;
     double last_rebuffer_at = -1e9;
+    double jump_until = -1e9;   /* JELLY5_JUMP_V1: until then a wait is the jump's own */
+    pp_pace_counts pace{};      /* JELLY5_PACE_V1: the last five seconds' pictures */
     double net_at = 0, net_mbps = 0;  /* JELLY5_MANYCONN_V1: what the file's connections bring (net_watch) */
     int64_t net_bytes = 0;
     int drop_retries = 0;             /* the stream broke off early: reopen attempts so far */
@@ -599,6 +601,12 @@ std::vector<std::pair<std::string, std::string>> playback_stats(const Session &s
         evo_agc_runtime_get_size(&w, &h);
         std::snprintf(b, sizeof b, "%d\xC3\x97%d  \xC2\xB7  %s", w, h, evo_agc_runtime_hdr_output_active() ? "HDR10" : "SDR");
         v.push_back({T("Skjerm"), b});
+        if (s.pace.shown > 0) {   /* JELLY5_PACE_V1: on screen from the refresh of the TV they were for */
+            std::snprintf(b, sizeof b, T("%d av %d"), std::max(0, s.pace.shown - s.pace.off), s.pace.shown + s.pace.missed);
+            const std::string of = b;
+            std::snprintf(b, sizeof b, "  \xC2\xB7  %.0f Hz", s.pace.hz);
+            v.push_back({T("Bilder i tide"), of + b});
+        }
         v.push_back({T("Oppskalering"), upscale_name(evo_agc_upscale_label())});
     }
     if (audio_stream_index >= 0 && audio_stream_index < (int)play_fmt->nb_streams) {
@@ -1471,6 +1479,7 @@ extern "C" void nuvio_player_run(const char *json)
     start_open(s);
 
     double last_report = 0, last_diag = 0, last_auto = 0;
+    double last_pace = now_s();
     unsigned overlay_frames = 0;
     bool seen_active = false;
     std::vector<OsdCommand> cmds;
@@ -1872,9 +1881,14 @@ extern "C" void nuvio_player_run(const char *json)
             update_hdr(s.started && engine_ready && !s.failed);
         pp_video_frame f;
         std::memset(&f, 0, sizeof f);
+        const double seen_us = pp_clock_host_us();
         bool have = false, new_frame = false;
         int64_t pts = s.last_pts;
         if (engine_ready && !s.failed) {
+            /* JELLY5_PACE_V1: what the TV does and what the film is, for each picture's own refresh */
+            pp_playback_set_refresh(&g_pp_pb, 1e6 * 1001.0 / (evo_agc_runtime_is_120hz() ? 120000.0 : 60000.0));
+            if (s.started)
+                pp_playback_set_rate(&g_pp_pb, evo_pb_video_fps());
             have = !headless && pp_playback_get_video_frame(&g_pp_pb, &f) && f.ready;
             if (have && f.disp_h > s.tallest)
                 s.tallest = f.disp_h;
@@ -1959,7 +1973,12 @@ extern "C" void nuvio_player_run(const char *json)
             evo_agc_vr_set_controls(s_osd.controls_shown() ? 1 : 0);
             gfx::begin_overlay();
             s_osd.draw(s.st);
+            if (new_frame)
+                evo_agc_runtime_flip_after(f.flip_after_us);
             gfx::end_overlay();   /* also frees what art::tick evicted, the OSD's old text */
+            double ready_us, refresh_us;
+            if (evo_agc_runtime_last_flip(&ready_us, &refresh_us))
+                pp_playback_refreshed(&g_pp_pb, new_frame ? &f : nullptr, ready_us - seen_us, refresh_us);
             if ((++overlay_frames % 120) == 0)
                 gfx::collect();   /* the text cache, as main's loop does */
 #ifdef JELLY5_LOG_HOST
@@ -1970,12 +1989,19 @@ extern "C" void nuvio_player_run(const char *json)
             }
 #endif
         } else {
-            usleep(2000);
+            usleep(engine_ready && pp_playback_paced(&g_pp_pb) ? 1000 : 2000);
         }
 
         if (now - last_report >= 1.0 && s.started) {
             last_report = now;
             report_progress(s);
+        }
+        if (now - last_pace >= 5.0 && engine_ready && s.started && video_stream_index >= 0) {   /* JELLY5_PACE_V1 */
+            last_pace = now;
+            pp_playback_take_pace(&g_pp_pb, &s.pace);
+            const pp_pace_counts &k = s.pace;
+            evo_bt("nuvio: pace: %.3f Hz, %.3f pictures/s: %d shown, %d not at their refresh, %d never seen, %d without one of their own; "
+                   "handed over %.1f ms before", k.hz, k.fps, k.shown, k.off, k.missed, k.taken_twice, k.lead_ms);
         }
 #if defined(JELLY5_LOG_HOST) || defined(JELLY5_AVDIAG)   /* dev / diagnostic builds: the engine's state every 5 s */
         if (now - last_diag >= 5.0 && engine_ready) {

@@ -13,6 +13,7 @@
 #define PP_PLAYBACK_H
 
 #include "pp_clock.h"
+#include "pp_pace.h"
 #include "pp_frame.h"
 
 #include <stddef.h>
@@ -27,6 +28,7 @@ typedef struct pp_playback_stats {
     uint64_t frames_converted;   /* == frames handed to the GL uploader */
     uint64_t frames_published;
     uint64_t frames_late_dropped;
+    uint64_t frames_twice;          /* JELLY5_PACE_V1: another picture had their refresh */
     uint64_t frames_discarded_seek;
     uint64_t convert_us_total;
     uint64_t convert_us_max;
@@ -101,6 +103,13 @@ typedef struct pp_playback {
     size_t   hold_uv_off, hold_u_off, hold_v_off;
     uint32_t hold_cw, hold_ch, hold_dw, hold_dh;
 
+    /* JELLY5_PACE_V1 (pp_pace.h), under the lock */
+    pp_pace  pace;
+    int64_t  gl_turn;           /* the refresh the published picture is for; below 0 none */
+    uint32_t gl_serial;         /* pictures published so far */
+    uint32_t shown_serial;      /* the last one the render loop put on screen */
+    double   rate_told_us;
+
     void *lock;
     pp_playback_stats stats;
 } pp_playback;
@@ -149,6 +158,9 @@ typedef struct pp_video_frame {
     int      held;               /* 1 = the frozen mid-seek snapshot    */
     int      ten_bit;            /* GL-5 (#81): planar 16-bit (yuv420p10le), sample as GL_R16 */
     int      color_trc;
+    int64_t  turn;               /* JELLY5_PACE_V1: the refresh it is for, below 0 none... */
+    double   flip_after_us;      /* ...and its flip is to wait until then (host time); 0 not */
+    uint32_t serial;
 } pp_video_frame;
 
 /**
@@ -156,6 +168,17 @@ typedef struct pp_video_frame {
  * copy, no pixels). Returns 1 if ready, 0 otherwise.
  */
 int pp_playback_get_video_frame(pp_playback *pb, pp_video_frame *f);
+
+/* JELLY5_PACE_V1. The render loop tells what the TV does: its refresh, `period_us`, by the output
+ * mode; and after each flip it has waited for, that a refresh went by at `refresh_us` (host time,
+ * pp_clock_host_us). `f`: the picture it drew when that was a new one, taking `cost_us` from
+ * getting it to its flip; NULL otherwise. */
+void pp_playback_set_refresh(pp_playback *pb, double period_us);
+void pp_playback_refreshed(pp_playback *pb, const pp_video_frame *f, double cost_us, double refresh_us);
+/* What the stream says of its frame rate, 0 not known. The same again changes nothing. */
+void pp_playback_set_rate(pp_playback *pb, double fps);
+int  pp_playback_paced(pp_playback *pb);
+void pp_playback_take_pace(pp_playback *pb, pp_pace_counts *out);
 
 void pp_playback_notify_seek_begin(pp_playback *pb, int64_t target_pts_us);
 void pp_playback_notify_seek_end(pp_playback *pb, int success,

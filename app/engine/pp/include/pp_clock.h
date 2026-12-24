@@ -53,6 +53,11 @@ int64_t pp_clock_media_us(const pp_clock *c);
 /** Jelly5: run at `speed` from now on (playback speed), the media time kept. */
 void pp_clock_set_speed(pp_clock *c, double speed);
 int pp_clock_wait_or_drop(pp_clock *c, int64_t pts_us);
+/* JELLY5_PACE_V1: when it is due by this clock (host time, us, as now_us here; 0 not started); and
+ * the same as above, but let go `shift_us` after that, or before. */
+double pp_clock_due_us(const pp_clock *c, int64_t pts_us);
+double pp_clock_host_us(void);
+int pp_clock_wait_or_drop_by(pp_clock *c, int64_t pts_us, double shift_us);
 
 /** Freeze media timeline. Safe if already paused. */
 void pp_clock_pause(pp_clock *c);

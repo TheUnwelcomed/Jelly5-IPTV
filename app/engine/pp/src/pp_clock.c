@@ -138,7 +138,19 @@ int pp_clock_is_paused(const pp_clock *c)
     return c && c->paused;
 }
 
-int pp_clock_wait_or_drop(pp_clock *c, int64_t pts_us)
+double pp_clock_host_us(void) { return (double)now_us(); }
+
+double pp_clock_due_us(const pp_clock *c, int64_t pts_us)
+{
+    if (!c || !c->started)
+        return 0.0;
+    const double speed = c->speed > 0.0 ? c->speed : 1.0;
+    return (double)c->host_start_us + (double)(pts_us - c->media_start_pts_us) / speed;
+}
+
+int pp_clock_wait_or_drop(pp_clock *c, int64_t pts_us) { return pp_clock_wait_or_drop_by(c, pts_us, 0.0); }
+
+int pp_clock_wait_or_drop_by(pp_clock *c, int64_t pts_us, double shift_us)
 {
     int64_t media, lag, early;
 
@@ -192,16 +204,17 @@ int pp_clock_wait_or_drop(pp_clock *c, int64_t pts_us)
         return PP_CLOCK_DROP;
     }
 
-    if (lag < 0) {
-        early = -lag;
+    if (lag < 0 || (double)lag < shift_us) {
+        early = lag < 0 ? -lag : 0;
         if (early > c->max_early_us)
             early = c->max_early_us;
-        if (early > 500) {
+        /* early is media time; at another speed it passes faster or slower */
+        const double wait = (c->speed > 0.0 ? (double)(lag < 0 ? early : -lag) / c->speed : (double)(lag < 0 ? early : -lag)) + shift_us;
+        if (wait > (shift_us != 0.0 ? 60.0 : 500.0)) {
             c->stats.wait_count++;
             c->stats.early_sleeps++;
             c->stats.wait_us_total += (uint64_t)early;
-            /* early is media time; at another speed it passes faster or slower */
-            usleep((useconds_t)(c->speed > 0.0 ? (double)early / c->speed : (double)early));
+            usleep((useconds_t)wait);
         }
         if (c->paused)
             return PP_CLOCK_DROP;

@@ -123,6 +123,12 @@ void pp_playback_on_file_open(pp_playback *pb)
     pb->stats.frames_converted = 0;
     pb->stats.frames_published = 0;
     pb->stats.frames_late_dropped = 0;
+    pb->stats.frames_twice = 0;
+    pb->rate_told_us = 0.0;              /* JELLY5_PACE_V1: another film, the same TV */
+    pb->gl_turn = -1;
+    pb->shown_serial = pb->gl_serial;
+    pp_pace_set_picture(&pb->pace, 0.0);
+    pb->pace.cost_us = 0.0;
     pb->stats.frames_discarded_seek = 0;
     pb->stats.convert_us_total = 0;
     pb->stats.convert_us_max = 0;
@@ -282,11 +288,28 @@ static int hold_snapshot(pp_playback *pb)
     return 1;
 }
 
+/* JELLY5_PACE_V1: which refresh the picture is for, and how long after its time by the clock it is
+ * to be handed over (or before). *turn -2: another has that refresh. */
+static double turn_of(pp_playback *pb, int64_t pts_us, int64_t *turn)
+{
+    double shift = 0.0;
+    *turn = -1;
+    if (pb->lock) pthread_mutex_lock(mtx(pb));
+    if (pb->clock.started && !pb->clock.paused) {
+        const double due = pp_clock_due_us(&pb->clock, pts_us);
+        shift = pp_pace_turn(&pb->pace, due, pb->clock.speed > 0.0 ? pb->clock.speed : 1.0, pp_clock_host_us(), turn) - due;
+    }
+    if (pb->lock) pthread_mutex_unlock(mtx(pb));
+    return shift;
+}
+
 int pp_playback_push_frame(pp_playback *pb, const pp_frame *src)
 {
     uint32_t cw, ch, dw, dh;
     uint64_t t0;
     int syp;
+    int64_t turn = -1;
+    double shift;
 
     if (!pb || !src || !pb->active)
         return -1;
@@ -311,9 +334,14 @@ int pp_playback_push_frame(pp_playback *pb, const pp_frame *src)
     if (pp_clock_is_paused(&pb->clock))
         return 1;
 
-    if (!pb->clock.started) {
+    if (!pb->clock.started)
         pp_clock_start(&pb->clock, src->pts_us);
-    } else if (pp_clock_wait_or_drop(&pb->clock, src->pts_us) == PP_CLOCK_DROP) {
+    shift = turn_of(pb, src->pts_us, &turn);
+    if (turn == -2) {
+        pb->stats.frames_twice++;
+        return 1;
+    }
+    if (pp_clock_wait_or_drop_by(&pb->clock, src->pts_us, shift) == PP_CLOCK_DROP) {
         pb->stats.frames_late_dropped++;
         /*
          * Dropping late frames is how the clock catches up, and normally it
@@ -385,6 +413,8 @@ int pp_playback_push_frame(pp_playback *pb, const pp_frame *src)
     pb->gl_ready = 1;
     pb->hold_valid = 0;          /* live frames again */
     pb->display_pts_us = src->pts_us;
+    pb->gl_turn = turn;
+    pb->gl_serial++;
     pb->stats.frames_converted++;
     pb->stats.frames_published++;
     if (pb->stats.sample_luma == 0)
@@ -461,11 +491,62 @@ int pp_playback_get_video_frame(pp_playback *pb, pp_video_frame *f)
         f->ten_bit  = pb->gl_ten_bit;
         f->color_trc = pb->gl_color_trc;
         f->ready    = 1;
+        f->turn     = pb->gl_turn;
+        f->serial   = pb->gl_serial;
+        f->flip_after_us = pp_pace_flip_after(&pb->pace, pb->gl_turn, pp_clock_host_us());
         got = 1;
     }
+    if (f->held)
+        f->turn = -1;
     if (pb->lock)
         pthread_mutex_unlock(mtx(pb));
     return got;
+}
+
+void pp_playback_set_refresh(pp_playback *pb, double period_us)
+{
+    if (pb->lock) pthread_mutex_lock(mtx(pb));
+    pp_pace_set_refresh(&pb->pace, period_us);
+    if (pb->lock) pthread_mutex_unlock(mtx(pb));
+}
+
+void pp_playback_set_rate(pp_playback *pb, double fps)
+{
+    const double each = fps > 0.0 ? 1e6 / fps : 0.0;
+    if (pb->lock) pthread_mutex_lock(mtx(pb));
+    if (each != pb->rate_told_us) {
+        pb->rate_told_us = each;
+        pp_pace_set_picture(&pb->pace, each);
+    }
+    if (pb->lock) pthread_mutex_unlock(mtx(pb));
+}
+
+void pp_playback_refreshed(pp_playback *pb, const pp_video_frame *f, double cost_us, double refresh_us)
+{
+    if (pb->lock) pthread_mutex_lock(mtx(pb));
+    pp_pace_refresh(&pb->pace, refresh_us);
+    if (f && !f->held) {
+        pp_pace_cost(&pb->pace, cost_us);
+        const uint32_t on = f->serial - pb->shown_serial;
+        pp_pace_shown(&pb->pace, f->turn, on > 1 && on < 1000 ? (int)on - 1 : 0, refresh_us);
+        pb->shown_serial = f->serial;
+    }
+    if (pb->lock) pthread_mutex_unlock(mtx(pb));
+}
+
+int pp_playback_paced(pp_playback *pb)
+{
+    if (pb->lock) pthread_mutex_lock(mtx(pb));
+    const int ready = pp_pace_ready(&pb->pace, pp_clock_host_us());
+    if (pb->lock) pthread_mutex_unlock(mtx(pb));
+    return ready;
+}
+
+void pp_playback_take_pace(pp_playback *pb, pp_pace_counts *out)
+{
+    if (pb->lock) pthread_mutex_lock(mtx(pb));
+    pp_pace_take_counts(&pb->pace, out);
+    if (pb->lock) pthread_mutex_unlock(mtx(pb));
 }
 
 void pp_playback_notify_seek_begin(pp_playback *pb, int64_t target_pts_us)

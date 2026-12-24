@@ -2104,8 +2104,20 @@ static int vr_frame_pending(void (**submit)(void));
 static void vr_frame_after(int pending, int drawn);
 static int vr_frame_held(void);
 
+/* JELLY5_PACE_V1 (evo_agc_runtime_flip_after, _last_flip): the render thread's own */
+static double s_flip_after_us, s_flip_ready_us, s_flip_refresh_us;
+
+static double mono_us(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e6 + (double)t.tv_nsec / 1e3;
+}
+
 void evo_agc_runtime_frame_end(void)
 {
+    const double flip_after_us = s_flip_after_us;
+    s_flip_after_us = s_flip_refresh_us = 0.0;
     if (!g_agc_dev.initialized || !g_agc_dev.frame_active)
         return;
 
@@ -2291,7 +2303,7 @@ void evo_agc_runtime_frame_end(void)
                 clock_gettime(CLOCK_MONOTONIC, &up_t0);
             /* 100 us steps on an upscaled frame so its GPU time is measured
              * rather than rounded up to the first 1 ms poll; same 500 ms cap. */
-            const unsigned step_us = g_agc_dev.up.this_frame ? 100u : 1000u;
+            const unsigned step_us = g_agc_dev.up.this_frame ? 100u : flip_after_us > 0.0 ? 250u : 1000u;
             unsigned waits = 0;
             for (; waits < 500000u / step_us; ++waits) {
                 evo_agc_runtime_cache_flush((const void *)g_agc_dev.fences[slot], 4);
@@ -2319,6 +2331,10 @@ void evo_agc_runtime_frame_end(void)
                 if (vr_submit)
                     vr_submit();
             }
+            /* JELLY5_PACE_V1: drawn, and early perhaps for the refresh it is for */
+            s_flip_ready_us = mono_us();
+            if (!vr_frame && !vr_hold && flip_after_us > s_flip_ready_us && flip_after_us - s_flip_ready_us < 100000.0)
+                sceKernelUsleep((unsigned)(flip_after_us - s_flip_ready_us));
             int32_t fliprc = vr_frame || vr_hold ? -1 :
                              sceVideoOutSubmitFlip(g_agc_dev.video_handle,
                                                    g_agc_dev.active_backbuffer,
@@ -2357,6 +2373,8 @@ void evo_agc_runtime_frame_end(void)
                 g_agc_dev.flip_waits += fwaits;
                 if (fwaits >= 120u)
                     g_agc_dev.flip_timeouts++;
+                else if (fwaits > 0)      /* (it was there already: a refresh went by some time before) */
+                    s_flip_refresh_us = mono_us();
             }
 
             /* Frame 40: late enough that RmlUi has drawn a real screen, and the
@@ -2672,6 +2690,15 @@ int evo_agc_runtime_get_display_dynamic_range(void)
 int evo_agc_runtime_supports_120hz(void)
 {
     return g_agc_dev.initialized ? g_agc_dev.supports_120hz : 0;
+}
+
+void evo_agc_runtime_flip_after(double us) { s_flip_after_us = us; }
+
+int evo_agc_runtime_last_flip(double *ready_us, double *refresh_us)
+{
+    *ready_us = s_flip_ready_us;
+    *refresh_us = s_flip_refresh_us;
+    return s_flip_refresh_us > 0.0;
 }
 
 int evo_agc_runtime_is_120hz(void)

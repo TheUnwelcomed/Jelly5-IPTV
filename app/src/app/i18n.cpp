@@ -169,6 +169,7 @@ const std::unordered_map<std::string, const char *> &english_table()
         {"%d-tallet", "%ds"}, {"Nullstill filtre", "Clear filters"}, {"Endre", "Change"}, {"Ferdig", "Done"},
         {"Hopp til bokstav", "Jump to letter"}, {"Ingen titler passer filteret", "No titles match the filter"}, {"Lydforsinkelse", "Audio delay"}, {"Ingen", "None"}, {"Strøm", "Stream"}, {"Beholder", "Container"}, {"Buffer", "Buffer"},
         {"%.0f s fremover", "%.0f s ahead"}, {"Køer", "Queues"}, {"video %d  \xC2\xB7  lyd %d pakker", "video %d  \xC2\xB7  audio %d packets"},
+        {"Bilder i tide", "Pictures on time"}, {"%d av %d", "%d of %d"},   /* Jelly5-IPTV, JELLY5_PACE_V1 */
         {"Rebuffringer", "Rebuffers"}, {"Video", "Video"}, {"Fargeområde", "Colour"}, {"Dekoder", "Decoder"},
         {"Maskinvare (sceVideodec2)", "Hardware (sceVideodec2)"}, {"Programvare (FFmpeg)", "Software (FFmpeg)"},
         {"Skjerm", "Display"}, {"PCM, %d kanaler", "PCM, %d channels"}, {"Utgang", "Output"},

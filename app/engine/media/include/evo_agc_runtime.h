@@ -217,6 +217,13 @@ int                       evo_agc_runtime_get_display_dynamic_range(void);
 int                       evo_agc_runtime_supports_120hz(void);
 int                       evo_agc_runtime_is_120hz(void);
 int                       evo_agc_runtime_get_refresh_rate(void);
+
+/* JELLY5_PACE_V1: the next frame's flip is not submitted before then (CLOCK_MONOTONIC, us): a flip
+ * takes place at the next refresh, and a picture drawn early may be for a later one. For one frame. */
+void                      evo_agc_runtime_flip_after(double us);
+/* The last frame: when it was drawn and its flip could go in, and when the refresh it went out with was
+ * seen to go by. 0: it was not flipped to the TV, or that was not waited for. */
+int                       evo_agc_runtime_last_flip(double *ready_us, double *refresh_us);
 int                       evo_agc_runtime_set_120hz(int enable);
 
 /*
