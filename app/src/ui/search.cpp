@@ -32,6 +32,8 @@ constexpr int kResCols = 4;
 constexpr float kResX = 790, kResY = 260, kPosterW = 240, kPosterH = 360, kResGap = 40, kResPitch = 440;
 constexpr float kSeerrHead = 70;      /* Seerr's heading, between the library's rows and its own */
 constexpr float kNoneH = 80;          /* "no results" in the library, above Seerr's */
+/* The indexers' button, under the keyboard and its hints. */
+constexpr gfx::Rect kIndexers{kKbX, kKbY + 7 * (kKeyH + kKeyGap) + 62, 7 * (kKeyW + kKeyGap) - kKeyGap, 92};
 
 /* Grid position of a key: the wide keys take three columns each. */
 void key_cell(int k, int *row, int *col, int *span)
@@ -111,11 +113,12 @@ int Search::Grid::index_at(int row, int col) const
     return row < library_rows() ? row * kResCols + col : library + (row - library_rows()) * kResCols + col;
 }
 
-Search::Search(jf::Client &client) : m_client(client) {}
+Search::Search(jf::Client &client) : m_client(client), m_sheet(client) {}
 
 void Search::activate()
 {
-    m_in_results = false;   /* arriving (by △ or the tab): straight onto the keyboard */
+    m_in_results = m_on_indexers = false;   /* arriving (by △ or the tab): straight onto the keyboard */
+    ask_indexers();
     if (!m_suggested) {
         m_suggested = true;
         start_search();
@@ -141,6 +144,7 @@ void Search::type(const std::string &key)
     }
     m_changed = m_now;
     m_pending = true;
+    m_jelly.stir();
 }
 
 /* Seerr's results for the query the library's answer, without the titles the
@@ -309,9 +313,56 @@ void Search::start_search()
     }
 }
 
+/* Asked each time the tab is opened: it is the server's to allow, or to take away. */
+void Search::ask_indexers()
+{
+    if (!m_client.features().indexer_search)
+        return;
+    std::shared_ptr<Data> d = m_data;
+    jf::Client *c = &m_client;
+    {
+        std::lock_guard<std::mutex> g(d->lock);
+        if (d->indexers_pending)
+            return;
+        d->indexers_pending = true;
+    }
+    const bool started = jelly5::spawn([d, c] {
+        const indexers::State s = indexers::state(*c);
+        std::lock_guard<std::mutex> g(d->lock);
+        d->indexers_pending = false;
+        if (s.is != indexers::State::Unknown)   /* no answer: as it was */
+            d->indexers = s;
+    });
+    if (!started) {
+        std::lock_guard<std::mutex> g(d->lock);
+        d->indexers_pending = false;
+    }
+}
+
+bool Search::indexers_offered()
+{
+    std::lock_guard<std::mutex> g(m_data->lock);
+    return m_data->indexers.offered();
+}
+
+void Search::open_indexers()
+{
+    indexers::State s;
+    {
+        std::lock_guard<std::mutex> g(m_data->lock);
+        s = m_data->indexers;
+    }
+    std::string title = m_query;
+    while (!title.empty() && title.back() == ' ')
+        title.pop_back();
+    m_sheet.open(s, title);
+}
+
 Action Search::input(uint32_t p)
 {
     Action a;
+    if (m_sheet.active())   /* over the screen: every press is its */
+        return m_sheet.input(p);
     const Grid gr = grid();
     const int count = gr.count();
     if (p & NUVIO_BTN_SQUARE) {   /* □ deletes and △ types a space, as on the PS5's own keyboard */
@@ -358,6 +409,22 @@ Action Search::input(uint32_t p)
         }
         return a;
     }
+    if (m_on_indexers) {
+        if (p & NUVIO_BTN_UP) {
+            m_on_indexers = false;
+        } else if (p & NUVIO_BTN_RIGHT) {
+            if (count > 0) {
+                m_on_indexers = false;
+                m_in_results = true;
+                m_result = std::max(0, gr.index_at(std::min(gr.row_of(m_result), gr.rows() - 1), 0));
+            }
+        } else if (p & NUVIO_BTN_CIRCLE) {
+            a.kind = Action::ToNav;
+        } else if (p & NUVIO_BTN_CROSS) {
+            open_indexers();
+        }
+        return a;
+    }
     int row, col, span;
     key_cell(m_key, &row, &col, &span);
     if (p & NUVIO_BTN_RIGHT) {
@@ -378,6 +445,8 @@ Action Search::input(uint32_t p)
             k = key_at(row + 1, 0);
         if (k >= 0)
             m_key = k;
+        else if (indexers_offered())
+            m_on_indexers = true;
     } else if (p & NUVIO_BTN_UP) {
         const int k = key_at(row - 1, col);
         if (k >= 0)
@@ -402,7 +471,11 @@ void Search::draw(double now, float dt)
     more_seerr();
     std::vector<jf::Item> items, seerr;
     std::string for_query;
-    bool seerr_pending, seerr_failed, seerr_asked, waiting;
+    bool seerr_pending, seerr_failed, seerr_asked, waiting, indexers;
+    if (m_sheet.take_refused()) {   /* taken from this user meanwhile */
+        std::lock_guard<std::mutex> g(m_data->lock);
+        m_data->indexers = indexers::State();
+    }
     {
         std::lock_guard<std::mutex> g(m_data->lock);
         /* An answer on its way (or Seerr's next page to ask again for): frames until it is drawn. */
@@ -415,7 +488,10 @@ void Search::draw(double now, float dt)
         seerr_pending = m_data->seerr_pending;
         seerr_asked = m_data->for_seerr == for_query;
         seerr_failed = m_data->seerr_failed && seerr_asked;
+        indexers = m_data->indexers.offered();
+        waiting = waiting || m_data->indexers_pending;
     }
+    m_on_indexers = m_on_indexers && indexers;
     /* Seerr came up (signed in) after this query was typed: ask it too. */
     if (!for_query.empty() && for_query == m_query && !m_pending && !seerr_pending && !seerr_asked &&
         m_seerr_retried != for_query && seerr_service::ready()) {
@@ -452,19 +528,23 @@ void Search::draw(double now, float dt)
         gfx::fill({qx + 6, qy - 44, 3, 52}, 0xff00a4dcu);
     gfx::fill({kKbX, qy + 22, 7 * (kKeyW + kKeyGap) - kKeyGap, 2}, 0x33ffffffu);
 
+    if (indexers)
+        glass_panel(kIndexers, 18, 1.f, false);
     /* Keyboard (tvOS): the letters on the page itself, no panel and no key boxes;
-     * the focus drop on the key, then the labels. */
+     * the focus drop on the key (or the button under them), then the labels. */
     for (int pass = 0; pass < 2; pass++)
         for (int k = 0; k < kNumKeys; k++) {
             int r, c, s;
             key_cell(k, &r, &c, &s);
-            const bool focus = m_focused && !m_in_results && k == m_key;
+            const bool focus = m_focused && !m_in_results && !m_on_indexers && k == m_key;
             const float w = s * kKeyW + (s - 1) * kKeyGap;
             const gfx::Rect rr{kKbX + c * (kKeyW + kKeyGap), kKbY + r * (kKeyH + kKeyGap), w, kKeyH};
             if (pass == 0) {
                 if (focus)
                     m_drop.to(rr, k);
                 if (k + 1 == kNumKeys) {
+                    if (m_on_indexers && m_focused)
+                        m_drop.to(kIndexers, 1000);
                     if (m_in_results || !m_focused)
                         m_drop.hide();
                     m_drop.draw(dt, 1.f, &anim, 12);
@@ -477,6 +557,32 @@ void Search::draw(double now, float dt)
         }
     draw_pad_hints(kKbX, kKbY + 7 * (kKeyH + kKeyGap) + 22,
                    {{PadButton::Square, T("Slett")}, {PadButton::Triangle, T("Mellomrom")}}, 0, 26);
+    if (indexers) {   /* the title it would look for; without one, what was sent lately */
+        const bool on = m_on_indexers && m_focused;
+        std::string what = T("Skriv en tittel, eller se hva som er sendt");
+        if (!m_query.empty()) {
+            char b[256];
+            std::snprintf(b, sizeof b, T("\xC2\xAB%s\xC2\xBB"), m_query.c_str());
+            what = b;
+        }
+        const float tw = kIndexers.w - 56 - 130;   /* (its end is the jellyfish's) */
+        gfx::text(kIndexers.x + 28, kIndexers.y + 41, T("Søk hos indeksene"), {on ? gfx::Bold : gfx::SemiBold, 25, tw}, on ? kText : kText2);
+        gfx::text(kIndexers.x + 28, kIndexers.y + 71, what, {gfx::Medium, 20, tw}, on ? kText2 : kText3);
+        /* The jellyfish in the button's end looks where the viewer goes. While the sheet is open
+         * it is out looking there. */
+        gfx::Point look{gfx::W / 2, 0};   /* up in the tab bar */
+        if (m_in_results) {
+            look = {kResX + ((float)gr.col_of(m_result) + 0.5f) * (kPosterW + kResGap), kResY + kPosterH / 2};
+        } else if (m_on_indexers) {
+            look = {kIndexers.x + kIndexers.w / 2, kIndexers.y + kIndexers.h / 2};
+        } else if (m_focused) {
+            int kr, kc, ks;
+            key_cell(m_key, &kr, &kc, &ks);
+            look = {kKbX + ((float)kc + (float)ks / 2) * (kKeyW + kKeyGap), kKbY + ((float)kr + 0.5f) * (kKeyH + kKeyGap)};
+        }
+        m_jelly.draw_in_button(kIndexers, on, look, now, dt, 1.f - m_sheet.visibility());
+        anim = true;
+    }
 
     /* Results: the library's, then Seerr's under its own heading (when it is on). */
     std::string heading = T("Forslag");
@@ -529,6 +635,7 @@ void Search::draw(double now, float dt)
     if (items.empty() && !for_query.empty())
         gfx::text(kResX, kResY + 60 - m_scroll.value, T("Ingen treff"), {gfx::Medium, 26}, kText3);
     gfx::pop_scissor();
+    m_sheet.draw(now, dt, &anim);
     /* Frames only while something moves: the caret blinks while the keyboard has the focus. */
     if (m_pending || waiting || seerr_pending || art::animating() || (m_focused && !m_in_results))
         anim = true;

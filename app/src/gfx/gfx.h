@@ -93,6 +93,27 @@ void rim(const Rect &r, float radius, float opacity = 1.f);
 /* Part of a texture (u, v in 0..1), e.g. one thumbnail of a sheet. */
 void image_uv(const Rect &r, const Texture *t, float u0, float v0, float u1, float v1, float opacity = 1,
               float radius = 0);
+/* Jelly5-IPTV: small vector art (ui/jelly.h), soft-edged at any scale; one draw each.
+ * At most 96 points (gfx_vector.h). */
+struct Point {
+    float x = 0, y = 0;
+};
+/* A line through n points, `width` wide, its colour running from `from` to `to`; closed:
+ * the last point joined to the first; soft: light rather than a line, strongest in its
+ * middle and gone at its edges. */
+void stroke(const Point *p, int n, float width, uint32_t from, uint32_t to, bool closed = false, bool soft = false);
+/* The shape n points go round, all of them in sight of `centre`, filled: `top` at its
+ * highest point to `bottom` at its lowest. */
+void shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom);
+/* Light: the colour in the middle, nothing at rx and ry from it. */
+void glow(Point centre, float rx, float ry, uint32_t color);
+/* A surface: n points (at most 2048), each in a colour of its own, and the triangles between
+ * them. Its outer edge is hard: a stroke along it softens it. */
+struct Tinted {
+    float x = 0, y = 0;
+    uint32_t color = 0;
+};
+void surface(const Tinted *p, int n, const uint16_t *triangles, int ni);
 /* A soft drop shadow for a rounded box at r. */
 void shadow(const Rect &r, float radius, float blur, float opacity, float dy = 0);
 

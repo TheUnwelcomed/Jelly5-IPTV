@@ -398,6 +398,7 @@ Features Client::features() const
         f.latin_sort_names = false;
         f.media_segments = false;
         f.version_items = false;
+        f.indexer_search = false;
     }
     return f;
 }
@@ -472,10 +473,12 @@ std::string Client::auth_header() const
     return h;
 }
 
-bool Client::get_json(const std::string &path, std::string *body, int timeout_s)
+bool Client::get_json(const std::string &path, std::string *body, int timeout_s, int *status)
 {
     HttpResponse r = tracked_request(unreachable_, "GET", server_ + path, {auth_header(), "Accept: application/json"},
                                      "", timeout_s > 0 ? timeout_s : kTimeout);
+    if (status)
+        *status = r.status;
     if (!r.ok()) {
         set_error("GET " + path + " -> " + std::to_string(r.status) + " " + r.error);
         return false;
@@ -484,10 +487,12 @@ bool Client::get_json(const std::string &path, std::string *body, int timeout_s)
     return true;
 }
 
-bool Client::post_json(const std::string &path, const std::string &json, std::string *body)
+bool Client::post_json(const std::string &path, const std::string &json, std::string *body, int timeout_s, int *status)
 {
     HttpResponse r = tracked_request(unreachable_, "POST", server_ + path, {auth_header(), "Accept: application/json"},
-                                  json.empty() ? "{}" : json, kTimeout);
+                                  json.empty() ? "{}" : json, timeout_s > 0 ? timeout_s : kTimeout);
+    if (status)
+        *status = r.status;
     if (!r.ok()) {
         set_error("POST " + path + " -> " + std::to_string(r.status) + " " + r.error);
         return false;

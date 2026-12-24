@@ -11,6 +11,7 @@
  */
 #include "gfx.h"
 #include "gfx_pool.h"
+#include "gfx_vector.h"
 
 #include "ui_canvas.h"
 #include "ui_image.h"
@@ -868,6 +869,53 @@ void fill_hgradient(const Rect &r, uint32_t left, uint32_t right, float radius)
 {
     const uint32_t l = premul(left), rr = premul(right);
     quad(r, s_white, 0, 0, 1, 1, l, rr, l, rr, radius);
+}
+
+/* gfx_vector.h's meshes, through the one draw everything goes through. */
+static Mesh s_mesh;
+
+static void draw_vector()
+{
+    static Vertex v[4 * kMeshPoints];
+    for (int i = 0; i < s_mesh.nv; i++)
+        v[i] = {s_mesh.v[i].x, s_mesh.v[i].y, s_mesh.v[i].rgba, 0.5f, 0.5f};
+    s_scene_fine = true;   /* (PS VR2: in small pieces as it is) */
+    draw_mesh(v, s_mesh.nv, s_mesh.i, s_mesh.ni, s_white, nullptr, 0);
+    s_scene_fine = false;
+}
+
+/* An edge fades over about a panel pixel; in the PS VR2 room over the two eye pixels its
+ * other edges take. */
+static float edge_width() { return s_scene ? 2.f : 1.1f / s_scale; }
+
+void stroke(const Point *p, int n, float width, uint32_t from, uint32_t to, bool closed, bool soft)
+{
+    mesh_stroke(s_mesh, p, n, closed, soft ? width / 2 : width, soft ? width / 2 : edge_width(), premul(from), premul(to));
+    draw_vector();
+}
+
+void shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom)
+{
+    mesh_shape(s_mesh, p, n, centre, edge_width(), premul(top), premul(bottom));
+    draw_vector();
+}
+
+void glow(Point centre, float rx, float ry, uint32_t color)
+{
+    mesh_glow(s_mesh, centre, rx, ry, premul(color));
+    draw_vector();
+}
+
+void surface(const Tinted *p, int n, const uint16_t *triangles, int ni)
+{
+    static Vertex v[2048];
+    if (n > 2048)
+        return;
+    for (int i = 0; i < n; i++)
+        v[i] = {p[i].x, p[i].y, premul(p[i].color), 0.5f, 0.5f};
+    s_scene_fine = true;
+    draw_mesh(v, n, triangles, ni, s_white, nullptr, 0);
+    s_scene_fine = false;
 }
 
 void image(const Rect &r, const Texture *t, float opacity, float radius, bool cover)

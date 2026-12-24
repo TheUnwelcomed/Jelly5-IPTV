@@ -253,6 +253,7 @@ struct Features {
     /* A title's versions are items of their own (a media source's id is an item's): each with
      * its own resume point (Jellyfin 12), runtime and segments. Emby's are not. */
     bool version_items = true;
+    bool indexer_search = true;               /* Jelly5-IPTV: may have the Unwelcomed Search plugin (jf/indexers.h), a Jellyfin one */
 };
 
 class Client {
@@ -474,9 +475,12 @@ public:
     /* Ends a live stream the server opened for this device (also when it never played). */
     void close_live_stream(const Playback &pb);
 
-    /* A GET / POST of the API, for modules with their own endpoints (app/syncplay). */
-    bool get_json(const std::string &path, std::string *body, int timeout_s = 0);
-    bool post_json(const std::string &path, const std::string &json, std::string *body);
+    /* A GET / POST of the API, for modules with their own endpoints (app/syncplay, jf/indexers).
+     * timeout_s: 0 is the usual request timeout. status (if given): the HTTP status, 0 when no
+     * answer came. */
+    bool get_json(const std::string &path, std::string *body, int timeout_s = 0, int *status = nullptr);
+    bool post_json(const std::string &path, const std::string &json, std::string *body, int timeout_s = 0,
+                   int *status = nullptr);
 
     /* Items from a list answer (one the client fetched before: the saved home screen). */
     std::vector<Item> items_of(const std::string &body);
