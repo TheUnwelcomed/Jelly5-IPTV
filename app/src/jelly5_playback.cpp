@@ -10,6 +10,7 @@
 #include "nuvio_subs.h"
 #include "app/settings.h"
 #include "app/i18n.h"
+#include "app/transcode_why.h"
 #include "app/livetv.h"
 #include "ui/livetv.h"
 #include "app/track_memory.h"
@@ -552,7 +553,8 @@ std::string request_json(jf::Client &c, const jf::Item &it, const jf::Playback &
     }
     cJSON_AddStringToObject(o, "url", pb.url.c_str());
     cJSON_AddStringToObject(o, "playMethod", pb.play_method.c_str());
-    cJSON_AddStringToObject(o, "transcodeReasons", pb.transcode_reasons.c_str());
+    cJSON_AddStringToObject(o, "transcodeReasons",
+                            transcode_why(pb.transcode_reasons, settings::get().local.max_mbps).c_str());
     cJSON_AddStringToObject(o, "title", (episode ? it.series_name : it.name).c_str());
     if (episode) {
         cJSON_AddStringToObject(o, "episodeTitle", it.name.c_str());

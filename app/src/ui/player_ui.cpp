@@ -2205,8 +2205,11 @@ void PlayerUi::draw_stats(const NuvioStatus &st)
     rows.push_back({T("Metode"), m == "DirectPlay" ? T("Direktespilling")
                                  : m == "DirectStream" ? T("Direktestrøm")
                                  : m == "Transcode" ? T("Transkodet av serveren") : m});
-    if (!m_req->transcode_reasons.empty())
-        rows.push_back({T("Hvorfor"), m_req->transcode_reasons});
+    for (size_t at = 0; at < m_req->transcode_reasons.size();) {   /* a line each */
+        const size_t end = std::min(m_req->transcode_reasons.find('\n', at), m_req->transcode_reasons.size());
+        rows.push_back({at == 0 ? T("Hvorfor") : " ", m_req->transcode_reasons.substr(at, end - at)});
+        at = end + 1;
+    }
     rows.insert(rows.end(), st.stats.begin(), st.stats.end());
 
     const float w = 640, lh = 34, head = 46;

@@ -1539,6 +1539,10 @@ std::string Client::subtitle_file_url(const std::string &item_id, const Version 
  * its HDR10 base layer, so only profiles with a compatible base are allowed,
  * and HEVC profile 5 (bare DOVI), which the GPU rebuilds from its RPU into
  * HDR10 (src/dv_rpu.c, the shader from EVO Player c0c6a5e).
+ * Jelly5-IPTV, JELLY5_DOVIRANGE_V1: DOVIInvalid is Jellyfin 10.11's word for a profile 8 whose
+ * compatibility id is 6, a Blu-ray's HDR10 (MediaStream.GetVideoColorRange): many a
+ * 4K remux. Its base layer plays as any other's; without the word in the list the
+ * server encoded every such file ("VideoRangeTypeNotSupported").
  * AV1 needs dav1d: a build with JELLY5_AV1 (FFmpeg + libdav1d, see
  * scripts/build-av1.sh) decodes AV1 Main (4:2:0, 8/10-bit) on the CPU, 4K
  * capped at 30 fps until 4K60 is measured on the console. Without it the
@@ -1596,7 +1600,7 @@ std::string Client::device_profile_json(int64_t max_bitrate, int segment_s)
       {"Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "10", "IsRequired": false},
       {"Condition": "EqualsAny", "Property": "VideoProfile", "Value": "main|main 10", "IsRequired": false},
       {"Condition": "EqualsAny", "Property": "VideoRangeType",
-       "Value": "SDR|HDR10|HLG|DOVI|DOVIWithHDR10|DOVIWithHLG|DOVIWithSDR|DOVIWithEL|DOVIWithHDR10Plus|DOVIWithELHDR10Plus|HDR10Plus", "IsRequired": false}]},
+       "Value": "SDR|HDR10|HLG|DOVI|DOVIWithHDR10|DOVIWithHLG|DOVIWithSDR|DOVIWithEL|DOVIWithHDR10Plus|DOVIWithELHDR10Plus|DOVIInvalid|HDR10Plus", "IsRequired": false}]},
     {"Type": "Video", "Codec": "mpeg2video,vc1", "Conditions": [
       {"Condition": "NotEquals", "Property": "IsInterlaced", "Value": "true", "IsRequired": false}]},
     {"Type": "Video", "Codec": "vp9", "Conditions": [
