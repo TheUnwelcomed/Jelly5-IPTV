@@ -108,6 +108,10 @@ evo_vdec_backend evo_vdec_pref_resolve(evo_vdec_pref pref, int codec_id);
 int evo_vdec_native_hung(void);
 int evo_vdec_native_hung_in(pthread_t t);
 
+/* JELLY5_VDECROOM_V1: 1 while the stream that plays has a 4K decoder of the shallow kind,
+ * for want of memory: it decodes one picture at a time, about 25 a second. */
+int evo_vdec_native_shallow(void);
+
 /* Would evo_vdec_open() honour a NATIVE request for this stream? Answers the
  * same profile / bit-depth / dimension gate evo_vdec_open() applies, without
  * opening anything, so a caller that only wants the hardware path can decide

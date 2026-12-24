@@ -1546,6 +1546,11 @@ extern "C" void nuvio_player_run(const char *json)
                         s_osd.toast(s.req.str("decoder_hung",
                                               "The hardware decoder stopped responding. Restart Jelly5 to use it again."),
                                     now);
+                    else if (video_stream_index >= 0 && evo_vdec_native_shallow() &&
+                             av_q2d(play_fmt->streams[video_stream_index]->avg_frame_rate) > 25.5)
+                        /* JELLY5_VDECROOM_V1: no memory for a 4K decoder at its full depth, even with the
+                         * idle ones put away; so many pictures a second are too many for this one */
+                        s_osd.toast(T("Lite minne: bildet kan gå sakte. Lukk Jelly5 med PS-knappen, og åpne den igjen."), now);
                     else if (play_fmt && video_stream_index >= 0 &&
                         dolby_vision_profile(play_fmt->streams[video_stream_index]->codecpar) == 5 &&
                         !evo_agc_runtime_pipeline_valid(EVO_AGC_PIPE_VIDEO_DV5))

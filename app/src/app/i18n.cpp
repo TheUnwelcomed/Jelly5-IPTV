@@ -390,6 +390,8 @@ const std::unordered_map<std::string, const char *> &english_table()
         {"Flere tilkoblinger", "Several connections"}, {"%d tilkoblinger", "%d connection|%d connections"},
         {"Flere tilkoblinger: en film med høy bitrate hentes over inntil seks tilkoblinger når én er for treg, som når serveren står langt unna. Ellers brukes én.",
          "Several connections: a high-bitrate film is fetched over up to six connections when one is too slow, as when the server is far away. Otherwise one is used."},
+        {"Lite minne: bildet kan gå sakte. Lukk Jelly5 med PS-knappen, og åpne den igjen.",
+         "Low on memory: the picture may run slowly. Close Jelly5 with the PS button, and open it again."},
         /* Jelly5-IPTV: Unwelcomed Search (ui/indexer_sheet.cpp) */
         {"Søk hos indeksene", "Search the indexers"}, {"Søk hos indeksene etter ", "Search the indexers for "}, {"«%s»", "“%s”"},
         {"Skriv en tittel, eller se hva som er sendt", "Type a title, or see what was sent"},

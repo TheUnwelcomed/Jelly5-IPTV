@@ -109,7 +109,7 @@ else
     (( SANITIZED )) || note "the host tests ran without ASan/UBSan (this host's compilers lack the runtime)"
     # name:arguments - every host test that needs neither a server nor the console
     TESTS=(avcsps: fileio: fresh: home_sections: indexers: input: jelly: lateskip: letters: livecushion: liveoutage: rangeio:
-           remuxauto: "routes:$BASE_0_9_0" subsymbols: transcodewhy:)
+           remuxauto: "routes:$BASE_0_9_0" subsymbols: transcodewhy: vdecroom:)
     for t in "${TESTS[@]}"; do
         name="${t%%:*}"; arg="${t#*:}"
         out="$LOGS/check-$name.log"
@@ -280,6 +280,7 @@ EOF
             "AVSTART_V1|the sound clock starts there"
             "MANYCONN_V1|too slow for a file of"
             "MANYCONN_V1 (back to one)|several connections failed at byte"
+            "VDECROOM_V1|decoder put away to make room"
             "FRESH_V1 (the server's word)|the library changed: %d added"
             "FRESH_V1|asking for what is new"
             "USEARCH_V1|/UnwelcomedSearch/State"

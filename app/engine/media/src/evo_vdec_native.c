@@ -584,6 +584,7 @@ struct dec_slot {
     SceVideodec2DecoderConfigInfo cfg;
     SceVideodec2DecoderMemoryInfo mem;
     int      have_cfg;
+    int      away;      /* JELLY5_VDECROOM_V1: put away for another's memory; not ready until it is back */
 };
 
 static int             g_boot_tried;
@@ -816,6 +817,69 @@ static int slot_bringup(struct dec_slot *s, const nat_codec_desc *d,
     return 0;
 }
 
+/*
+ * JELLY5_VDECROOM_V1: room for a 4K decoder.
+ *
+ * The decoders that stay ready hold 160 to 240 MB of direct memory each at 1080p (AVC 209 MB, HEVC
+ * 157, VP9 233, HEVC Main10 195), and from the first playback on the film's packets have 600 MB of it
+ * too. What is left is barely enough for a 4K Main10 decoder at its pipeline depth of 4: 74 MB over
+ * at one playback, and at the next no stretch long enough for its pictures. So it was on 2026-12-24
+ * when a 3840x1600 film of 60 pictures a second was resumed: 0x80020023 at [alloc(frame)], opened at
+ * depth 1 instead, and 24 pictures a second decoded - slow motion, with the sound waiting for it.
+ *
+ * So a decoder that gets no memory has the ones nobody is using put away, one at a time and VP9's
+ * first, before it settles for less. Making one again takes 40 to 60 ms; they come back when the
+ * stream that needed the room closes, or when a stream asks for one of them.
+ */
+static int out_of_room(const char *stage)
+{
+    return strncmp(stage, "alloc(", 6) == 0 || strcmp(stage, "MapNamedFlexibleMemory") == 0;
+}
+
+static int put_one_away(const struct dec_slot *keep)
+{
+    static const nat_codec order[] = { NAT_VP9, NAT_HEVC, NAT_H264, NAT_VP92, NAT_HEVC10 };
+    for (unsigned i = 0; i < sizeof order / sizeof order[0]; i++) {
+        struct dec_slot *s = &g_dec[order[i]];
+        if (s == keep || !s->ready || s->owned)
+            continue;
+        slot_teardown(s);
+        s->away = 1;
+        note("EVO vdec native: %s decoder put away to make room", g_codec[order[i]].tag);
+        return 1;
+    }
+    return 0;
+}
+
+static int bring_back(nat_codec c)
+{
+    struct dec_slot *s = &g_dec[c];
+    const char *stage = "?";
+    const int rc = slot_bringup(s, &g_codec[c], (int)s->boot_w, (int)s->boot_h, &stage);
+    if (rc == 0) {
+        s->ready = 1;
+        s->away  = 0;
+        note("EVO vdec native: %s decoder back at %ux%u", g_codec[c].tag, s->max_w, s->max_h);
+    } else {
+        note("EVO vdec native: %s decoder not back yet: [%s] rc=0x%08x", g_codec[c].tag, stage, (unsigned)rc);
+        slot_teardown(s);
+        s->away = 1;            /* asked for again at the next close, or when a stream needs it */
+    }
+    return rc;
+}
+
+static void bring_all_back(void)
+{
+    for (int c = 0; c < NAT_CODEC_COUNT; c++)
+        if (g_dec[c].away)
+            (void)bring_back((nat_codec)c);
+}
+
+/* The stream that plays got a decoder of depth 1 where it wanted 4: more than about 25 pictures a
+ * second of 4K Main10 are too many for it. */
+static int s_shallow;
+int evo_vdec_native_shallow(void) { return s_shallow; }
+
 static int g_prefer_nv12 = 0;
 void evo_vdec_native_prefer_nv12(int on) { g_prefer_nv12 = on ? 1 : 0; }
 
@@ -963,7 +1027,7 @@ int evo_vdec_native_supports(int codec_id, int profile, int bit_depth,
     if (!d)
         return 0;
     const struct dec_slot *s = &g_dec[d->idx];
-    if (!s->ready)
+    if (!s->ready && !s->away)     /* (one that is put away is made again when it is opened) */
         return 0;
     if (bit_depth > 10)
         return 0;
@@ -1995,6 +2059,9 @@ evo_vdec_native *evo_vdec_native_open(const evo_vdec_open_params *p)
         note("EVO vdec native: %s slot already in use -> FFmpeg", d->tag);
         return NULL;
     }
+    s_shallow = 0;
+    if (slot->away && bring_back(d->idx) != 0)
+        return NULL;
     uint32_t cap_w, cap_h;
     slot_ceiling(d, &cap_w, &cap_h);
     /* Size for the CODED picture, not display rounded to 16: an HEVC encoder
@@ -2037,6 +2104,14 @@ evo_vdec_native *evo_vdec_native_open(const evo_vdec_open_params *p)
                            (w > 1920 || h > 1088);
         s_depth_override = deepen ? DECODE_INPUT_QUEUE_DEPTH : 0;
         int rc = slot_bringup(slot, d, w, h, &stage);
+        while (rc != 0 && out_of_room(stage)) {     /* JELLY5_VDECROOM_V1 */
+            note("EVO vdec native: %s %dx%d: no memory at [%s] rc=0x%08x", d->tag, w, h, stage, (unsigned)rc);
+            if (!put_one_away(slot))
+                break;
+            slot_teardown(slot);
+            stage = "?";
+            rc = slot_bringup(slot, d, w, h, &stage);
+        }
         if (rc != 0 && deepen) {
             note("EVO vdec native: %s %dx%d at depth %d failed at [%s] rc=0x%08x - retrying at depth %d",
                  d->tag, w, h, (int)DECODE_INPUT_QUEUE_DEPTH, stage, (unsigned)rc, d->pipeline_depth);
@@ -2044,6 +2119,7 @@ evo_vdec_native *evo_vdec_native_open(const evo_vdec_open_params *p)
             s_depth_override = 0;
             stage = "?";
             rc = slot_bringup(slot, d, w, h, &stage);
+            s_shallow = rc == 0;
         }
         s_depth_override = 0;
         if (rc == 0) {
@@ -2056,6 +2132,7 @@ evo_vdec_native *evo_vdec_native_open(const evo_vdec_open_params *p)
             stage = "?";
             if (slot_bringup(slot, d, (int)old_w, (int)old_h, &stage) == 0)
                 slot->ready = 1;
+            bring_all_back();
             return NULL;
         }
     }
@@ -2120,9 +2197,9 @@ evo_vdec_native *evo_vdec_native_open(const evo_vdec_open_params *p)
      * pictures reference what came before the file started. Same rule. */
     n->drop_leading = 1;
 
-    note("EVO vdec native: OPEN ok  resident %s decoder  %dx%d (disp %ux%u) bsf=%s depth=%d",
+    note("EVO vdec native: OPEN ok  resident %s decoder  %dx%d (disp %ux%u) bsf=%s depth=%d pipeline=%u",
          d->tag, w, h, n->disp_w, n->disp_h,
-         n->bsf_name ? n->bsf_name : "-", EVO_VDEC_REORDER_DEPTH);
+         n->bsf_name ? n->bsf_name : "-", EVO_VDEC_REORDER_DEPTH, (unsigned)slot->cfg.pipeline_depth);
     return n;
 }
 
@@ -2335,6 +2412,7 @@ void evo_vdec_native_close(evo_vdec_native *v)
             }
         }
         slot->owned = 0;          /* the next opener may have it */
+        bring_all_back();         /* JELLY5_VDECROOM_V1 */
     }
 
     if (v->bsf)
@@ -2365,5 +2443,6 @@ void evo_vdec_native_flush(evo_vdec_native *v) { (void)v; }
 void evo_vdec_native_close(evo_vdec_native *v) { (void)v; }
 int evo_vdec_native_hung(void) { return 0; }
 int evo_vdec_native_hung_in(pthread_t t) { (void)t; return 0; }
+int evo_vdec_native_shallow(void) { return 0; }
 
 #endif /* EVO_APP_MODULE */
