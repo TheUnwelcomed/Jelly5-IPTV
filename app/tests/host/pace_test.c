@@ -293,8 +293,10 @@ static void test_threads(double fps, double hz, int seconds)
     pp_playback_take_pace(&s_pb, &k);
     printf("  with threads: %.3f a second at %.2f Hz: %d of %d longer or shorter than their turn, %d not at their refresh, %d never seen, "
            "handed over %.1f ms before (%d times this machine was late)\n", fps, hz, wrong, shown, k.off, k.missed, k.lead_ms, slow);
-    CHECK(shown > (seconds - 2.5) * fps * 0.95, "pictures shown: %d", shown);
-    CHECK(wrong <= 2 + 4 * slow + shown / 50, "%.3f at %.2f Hz: %d of %d", fps, hz, wrong, shown);
+    /* (LOOSE_TIMES: a busy machine's own delays say nothing about the code: the model above does) */
+    const int loose = getenv("LOOSE_TIMES") != NULL;
+    CHECK(shown > (seconds - 2.5) * fps * (loose ? 0.3 : 0.95), "pictures shown: %d", shown);
+    CHECK(loose || wrong <= 2 + 4 * slow + shown / 50, "%.3f at %.2f Hz: %d of %d", fps, hz, wrong, shown);
     pp_playback_shutdown(&s_pb);
 }
 
