@@ -36,6 +36,7 @@
 #include "pp_stage_breadcrumb.h"
 #include "evo_boot_trace.h"
 #include "evo_stream_io.h"
+#include "evo_file_io.h"       /* JELLY5_MANYCONN_V2 */
 
 /* ---------------------------------------------------------------------------
  * TRANSITIONAL: playback-core decode context + flags + the app playback
@@ -544,6 +545,10 @@ packet_queue_clear(
  * ------------------------------------------------------------------------ */
 #define READAHEAD_NET_US     (30LL * 1000000)  /* internet / LAN stream, unless set */
 #define READAHEAD_LOCAL_US   (8LL * 1000000)   /* file: reads far faster than real time */
+/* JELLY5_MANYCONN_V2: a film that one connection was too slow for (evo_file_io.h) comes over a
+ * line that gives more than it needs one minute and less the next. It is read as far ahead as the
+ * ring holds, a minute at 50 Mbit/s, whatever the setting says. */
+#define READAHEAD_MANY_US    (120LL * 1000000)
 #define VIDEO_RING_BYTES     ((size_t)512 << 20)
 #define AUDIO_RING_BYTES     ((size_t)96 << 20)
 #define VIDEO_BYTES_CAP      (384LL << 20)
@@ -581,6 +586,11 @@ static volatile int64_t   s_prebuffer_target_us   = PREBUFFER_OPEN_US;
 static volatile int       s_prebuffer_wait_again_ms = 0;
 static volatile long long s_prebuffer_last_pkt_ms   = 0;
 
+static int64_t readahead_us(void)
+{
+    return s_readahead_us < READAHEAD_MANY_US && evo_file_io_conns() > 1 ? READAHEAD_MANY_US : s_readahead_us;
+}
+
 /*
  * At or over its budget. `scale` > 1 is the bounded overshoot allowed while
  * the other stream starves (demux_wait_for_room). Durations come from the
@@ -602,7 +612,7 @@ static int queue_full(PacketQueue *q, int is_video, int scale)
     if (n < QUEUE_FLOOR_PACKETS)
         return 0;
     if (dur > 0)
-        return dur >= s_readahead_us * scale;
+        return dur >= readahead_us() * scale;
     return n >= (is_video ? video_packet_cap : audio_packet_cap) * scale;
 }
 

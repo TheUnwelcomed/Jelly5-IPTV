@@ -2,7 +2,7 @@
 """Jelly5 - Jellyfin for PS5
 SPDX-License-Identifier: GPL-3.0-or-later
 
-A file server that is far away, for the host tests of JELLY5_MANYCONN_V1 (rangeio.sh,
+A file server that is far away, for the host tests of JELLY5_MANYCONN_V2 (rangeio.sh,
 fileio.sh): every connection carries one window a round trip, after TCP's slow start,
 as the console's do. And it can misbehave, one way per path:
 
@@ -19,6 +19,9 @@ as the console's do. And it can misbehave, one way per path:
   /whole    answers 404 to a request for a part with an end (which FFmpeg never makes)
   /late     answers a request for a part with an end only after 3 s, once per connection
   /mute     never answers one
+  /deaf     loses a request that comes before the last answer has ended
+  /hasty    ends the connection after an answer when another request came before its end
+  /lame     every fourth connection brings a thirtieth of what the others do
   /away     from the sixth request on: breaks everything off and refuses every
             connection, for a while
 
@@ -58,6 +61,17 @@ def away():
     return time.monotonic() < STATE.away_until
 
 
+def early(raw):
+    """Takes in, for nothing, what came over the connection already."""
+    raw.setblocking(False)
+    try:
+        return len(raw.recv(65536)) > 0
+    except BlockingIOError:
+        return False
+    finally:
+        raw.setblocking(True)
+
+
 def paced(send, read, n, rtt, win, pace, stop_at=None):
     """Sends n bytes a window a round trip; pace keeps the connection's congestion window."""
     left = n
@@ -76,6 +90,8 @@ def paced(send, read, n, rtt, win, pace, stop_at=None):
             if stop_at is not None and n - left + (burst - k) + len(data) > stop_at:
                 send(data[: max(0, stop_at - (n - left + (burst - k)))])
                 raise StopIteration
+            if k == left and len(data) == k and pace["how"] in ("deaf", "hasty"):
+                pace["early"] = early(pace["raw"])   # the answer's last bytes go out after this
             send(data)
             k -= len(data)
         left -= burst
@@ -99,9 +115,10 @@ def reset(sock):
 def serve(raw, ctx):
     with STATE.lock:
         STATE.connections += 1
+        number = STATE.connections
     f = open(ARGS.file, "rb")
     sock = raw
-    pace = {"cwnd": 14600, "last": 0.0}
+    pace = {"cwnd": 14600, "last": 0.0, "number": number, "raw": raw, "early": False, "how": ""}
     try:
         raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         if ctx:
@@ -117,6 +134,10 @@ def serve(raw, ctx):
             head, buf = buf.split(b"\r\n\r\n", 1)
             if not answer(sock, raw, f, head.decode("latin-1"), pace):
                 return
+            if pace["how"] in ("deaf", "hasty"):
+                if pace["early"] and pace["how"] == "hasty":
+                    return
+                buf = b""
     except (OSError, ssl.SSLError, ValueError):
         pass
     finally:
@@ -146,6 +167,11 @@ def answer(sock, raw, f, head, pace):
         return True
     rtt = float(query.get("rtt", [ARGS.rtt])[0]) / 1000.0
     win = int(query.get("win", [ARGS.window])[0])
+    pace["how"] = how
+    pace["early"] = False
+    if how == "lame" and pace["number"] % 4 == 1:
+        win = max(1460, win // 30)
+        pace["cwnd"] = min(pace["cwnd"], win)
     with STATE.lock:
         STATE.requests += 1
         number = STATE.requests

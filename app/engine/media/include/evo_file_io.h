@@ -2,7 +2,7 @@
  * Jelly5 — Jellyfin for PS5
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * JELLY5_MANYCONN_V1: the file a play reads from the server, over one connection or
+ * JELLY5_MANYCONN_V2: the file a play reads from the server, over one connection or
  * several (evo_range_io.h has the why).
  *
  * A play starts as it always has, on the one connection FFmpeg makes with the app's own
@@ -48,6 +48,11 @@ void evo_file_io_close(evo_file_io *f);
  * read over (0: none is read here), and the bytes the player has had over them. */
 int     evo_file_io_conns(void);
 int64_t evo_file_io_bytes(void);
+
+/* Asked now and then while a file is read, on the thread that reads it: does the player
+ * have next to nothing left? What it waits for then comes before what comes after. Set
+ * once, before the first file; NULL: it is never in a hurry. */
+void evo_file_io_set_hungry(int (*hungry)(void));
 
 #ifdef __cplusplus
 }

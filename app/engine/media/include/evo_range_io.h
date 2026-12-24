@@ -2,7 +2,7 @@
  * Jelly5 — Jellyfin for PS5
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * JELLY5_MANYCONN_V1: one file read over several HTTP connections at once.
+ * JELLY5_MANYCONN_V2: one file read over several HTTP connections at once.
  *
  * The console grants a connection a 512 KB receive window, however much is asked
  * for (measured, JELLY5_RCVBUF_V1), and TCP carries one window a round trip: from a
@@ -10,14 +10,26 @@
  * could not be played directly from there at any setting, on a line that carries
  * several hundred: a phone, whose window grows to several MB, plays the same file.
  *
- * So the file is fetched in chunks, each a Range request of its own, by up to
- * EVO_RANGE_CONNS connections that stay open from one chunk to the next, and handed
- * to the reader in order. Six windows are 190 Mbit/s at that distance.
+ * So the file is fetched in pieces, each a Range request of its own, by up to
+ * EVO_RANGE_CONNS connections that stay open from one piece to the next, into a window
+ * of the file that the reader takes them from in order.
  *
- * The chunks are as long as one connection brings in two seconds (EVO_RANGE_CHUNK_S),
- * 512 KB to 8 MB, and 1 MB at the start and after a seek: the reader waits for the
- * chunk it is at, so on a slow line long chunks would mean waiting for one of them at
- * a sixth of the speed.
+ * V1 did it with six connections and room for eight chunks of up to 8 MB. On 2026-12-24
+ * a film of 50.6 Mbit/s came in at 47 that way, at 90 one moment and 2 the next, and
+ * stopped to buffer six times in eleven minutes. A line made to be like it (135 ms, one
+ * packet in 3000 lost, 200 Mbit/s, the server's TCP on CUBIC) carried 59 Mbit/s and said
+ * why. One lost packet costs a connection a third of its speed for seconds, and six
+ * connections do not make up for that. And the reader takes the bytes in order: with
+ * room for eight chunks all the others soon stood waiting for the slowest one, and then
+ * began again as slowly as TCP begins. So now, for 126 Mbit/s over the same line:
+ *  - as many connections as the file turns out to need, EVO_RANGE_CONNS at most;
+ *  - a window of up to 128 MB, so that the fast ones always have something to go on with;
+ *  - a connection is asked for its next piece while the one before still comes, so that
+ *    it never lies idle for a round trip (HTTP/1.1 allows it; a server that does not
+ *    take it well is asked one at a time);
+ *  - pieces as long as that connection brings in two seconds, so that a slow one holds
+ *    little;
+ *  - what the reader is at is taken over from a connection that is slow with it.
  *
  * It only ever helps out: evo_file_io.c starts it when the one connection FFmpeg
  * opened is too slow for the file, and goes back to that connection when this fails.
@@ -36,12 +48,13 @@
 extern "C" {
 #endif
 
-#define EVO_RANGE_CONNS       6                    /* the most connections at once */
-#define EVO_RANGE_SLOTS       8                    /* chunks held: one per connection, the one being read, one behind */
-#define EVO_RANGE_CHUNK_MAX   (8 * 1024 * 1024)
-#define EVO_RANGE_CHUNK_FIRST (1024 * 1024)
-#define EVO_RANGE_CHUNK_MIN   (512 * 1024)
-#define EVO_RANGE_CHUNK_S     2.0
+#define EVO_RANGE_CONNS       12                   /* the most connections at once */
+#define EVO_RANGE_WINDOW      (128LL << 20)        /* the most of the file it holds */
+#define EVO_RANGE_PIECE_MIN   (256 * 1024)
+#define EVO_RANGE_PIECE_FIRST (512 * 1024)         /* while nothing is known of the line */
+#define EVO_RANGE_PIECE_MAX   (4 * 1024 * 1024)
+#define EVO_RANGE_PIECE_S     2.0                  /* a piece is what its connection brings in so long... */
+#define EVO_RANGE_HURRY_S     0.7                  /* ...or this, while the player has next to nothing */
 
 /* What evo_range_read returns besides a byte count (> 0). */
 #define EVO_RANGE_END      0    /* at the file's end */
@@ -56,7 +69,10 @@ typedef struct evo_range_config {
     const char *user_agent;   /* or NULL */
     int64_t     size;         /* the file's length, bytes */
     int64_t     bitrate;      /* what the file plays at on average, bits/s */
+    int64_t     window;       /* bytes it may hold; 0: EVO_RANGE_WINDOW */
     int       (*stop)(void *opaque);   /* not 0: the reader is to give up waiting now */
+    int       (*hungry)(void *opaque); /* not 0: the player has next to nothing left; or NULL. Both
+                                        * are asked by the reader's thread, in evo_range_read. */
     void       *opaque;
 } evo_range_config;
 
@@ -82,6 +98,21 @@ void evo_range_close(evo_range_io *r);
 
 /* Connections fetching right now, connections in use, and bytes received so far. */
 void evo_range_stats(evo_range_io *r, int *busy, int *conns, int64_t *received);
+
+/* The same for the log, over the time since the last call (evo_range_numbers). */
+typedef struct evo_range_counts {
+    int     conns;        /* in use */
+    double  bringing;     /* of them, how many were bringing bytes, on average */
+    double  mbps;         /* over all of them, Mbit/s */
+    double  waited;       /* how much of the time the reader stood waiting, 0 to 1 */
+    int64_t ahead;        /* bytes held from the reader's place on, without a gap */
+    int64_t window;       /* bytes it can hold */
+    int     rtt_ms;       /* a round trip: the shortest connect there was */
+    int     answer_ms;    /* what the server took over an answer besides, on average; -1 none came */
+    int     taken_over;   /* pieces taken from a connection that was slow with them */
+    int     lost;         /* connections that broke, or were given up */
+} evo_range_counts;
+void evo_range_numbers(evo_range_io *r, evo_range_counts *out);
 
 /* Why it failed, in a few words for the log; never the URL. */
 const char *evo_range_why(evo_range_io *r);
@@ -112,13 +143,13 @@ typedef struct evo_range_head {
 /* Reads an answer's head, `n` bytes up to and with the empty line. 0 when it is one. */
 int evo_range_parse_head(const char *head, int n, evo_range_head *out);
 
-/* How many connections to begin with: two and a half times what the file plays at, at
- * what one connection brings from a server 128 ms away, and two at least. */
+/* How many connections to begin with: three times what the file plays at, at what one
+ * connection brings from a server 128 ms away, and two at least. */
 int evo_range_first_conns(int64_t bitrate);
 
-/* The next chunk's length, from what one connection brings (bytes/s, 0 unknown) and
- * whether the reader is only just here. */
-int evo_range_chunk_bytes(double rate, int just_here);
+/* The next piece's length, from what its connection brings (bytes/s, 0 unknown) and
+ * whether the player is short of film. */
+int evo_range_piece_bytes(double rate, int hurry);
 
 #ifdef __cplusplus
 }

@@ -388,8 +388,8 @@ const std::unordered_map<std::string, const char *> &english_table()
         {"Pakk om på serveren", "Remux on the server"},
         {"Direkte-TV-buffer", "Live TV buffer"},
         {"Flere tilkoblinger", "Several connections"}, {"%d tilkoblinger", "%d connection|%d connections"},
-        {"Flere tilkoblinger: en film med høy bitrate hentes over inntil seks tilkoblinger når én er for treg, som når serveren står langt unna. Ellers brukes én.",
-         "Several connections: a high-bitrate film is fetched over up to six connections when one is too slow, as when the server is far away. Otherwise one is used."},
+        {"Flere tilkoblinger: en film med høy bitrate hentes over inntil tolv tilkoblinger når én er for treg, som når serveren står langt unna, og leses da så langt frem som minnet rekker. Ellers brukes én.",
+         "Several connections: a high-bitrate film is fetched over up to twelve connections when one is too slow, as when the server is far away, and is then read as far ahead as memory allows. Otherwise one is used."},
         {"Lite minne: bildet kan gå sakte. Lukk Jelly5 med PS-knappen, og åpne den igjen.",
          "Low on memory: the picture may run slowly. Close Jelly5 with the PS button, and open it again."},
         /* Jelly5-IPTV: Unwelcomed Search (ui/indexer_sheet.cpp) */

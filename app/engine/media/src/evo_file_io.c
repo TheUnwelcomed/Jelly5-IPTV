@@ -2,7 +2,7 @@
  * Jelly5 — Jellyfin for PS5
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * JELLY5_MANYCONN_V1: evo_file_io.h has the why and the rules.
+ * JELLY5_MANYCONN_V2: evo_file_io.h has the why and the rules.
  */
 #include "evo_file_io.h"
 #include "evo_boot_trace.h"
@@ -24,6 +24,7 @@
 #define FILE_BUFFER      (128 * 1024)
 #define FILE_METER_S     1.0               /* a look at the one connection... */
 #define FILE_METER_LOW_S 3.0               /* ...a longer one for a file it may well be enough for */
+#define FILE_METER_KNOWN_S 0.3             /* ...and a short one when it was too slow the last time */
 #define FILE_LOW_BITRATE 25000000
 #define FILE_NEAR        (8 * 1024 * 1024) /* a seek this short is a part of reading on (MP4) */
 #define FILE_LEAD        2.25              /* the several begin where the one will be when it has taken this many
@@ -34,6 +35,7 @@
 #define FILE_LATE_S      12.0              /* ...and are given up when they have not by then */
 #define FILE_AGAIN_S     30.0              /* the several failed: not again before this */
 #define FILE_FAILS       3                 /* ...and after so many, not at all */
+#define FILE_SAY_S       5.0               /* a line in the log so often (a diagnostic build) */
 
 struct evo_file_io {
     char           *url, *headers, *user_agent;
@@ -55,10 +57,19 @@ struct evo_file_io {
     int     many_fails;       /* FILE_FAILS: never for this file */
 
     double  told_at;          /* the panel's numbers */
+    double  said_at;          /* the log's */
 };
 
 static int     s_conns;
 static int64_t s_bytes;
+static int   (*s_hungry)(void);
+/* What one connection was too slow for the last time: a file like it on the same server
+ * is not looked at for a whole second first. (One file is opened at a time.) */
+static char    s_slow_host[128];
+static int64_t s_slow_bitrate;
+static double  s_slow_rate;                /* ...and what it brought, bits/s */
+
+void evo_file_io_set_hungry(int (*hungry)(void)) { s_hungry = hungry; }
 
 int evo_file_io_conns(void) { return __atomic_load_n(&s_conns, __ATOMIC_RELAXED); }
 int64_t evo_file_io_bytes(void) { return __atomic_load_n(&s_bytes, __ATOMIC_RELAXED); }
@@ -83,6 +94,41 @@ static int stopped(void *opaque)
 {
     const evo_file_io *f = opaque;
     return f->cb.callback && f->cb.callback(f->cb.opaque);
+}
+
+static int hungry(void *opaque)
+{
+    (void)opaque;
+    return s_hungry && s_hungry();
+}
+
+/* "https://host:port", as much of it as fits. */
+static void host_of(const char *url, char out[128])
+{
+    const char *p = strstr(url, "//");
+    snprintf(out, 128, "%.*s", (int)(p ? p + 2 - url + (int)strcspn(p + 2, "/?#") : 0), url);
+}
+
+static int known_slow(const evo_file_io *f)
+{
+    char host[128];
+    host_of(f->url, host);
+    return s_slow_bitrate > 0 && f->bitrate >= s_slow_bitrate / 2 && strcmp(host, s_slow_host) == 0;
+}
+
+/* How much of the file the several may hold: what flexible memory has to spare once the
+ * decoders have theirs (evo_range_io.c takes it from there), 128 MB of it at most. */
+static int64_t many_window(void)
+{
+#ifdef EVO_APP_MODULE
+    extern int sceKernelAvailableFlexibleMemorySize(size_t *out);
+    size_t spare = 0;
+    if (sceKernelAvailableFlexibleMemorySize(&spare) == 0) {
+        const int64_t some = ((int64_t)spare - (128LL << 20)) / 3;
+        return some < (16LL << 20) ? (16LL << 20) : some;
+    }
+#endif
+    return 0;
 }
 
 static void meter_reset(evo_file_io *f)
@@ -144,7 +190,9 @@ static void many_lost(evo_file_io *f)
 /* `one` brings `rate` bits/s, which is too little: the several start a little ahead. */
 static void many_start(evo_file_io *f, double rate)
 {
-    int64_t lead = (int64_t)(rate / 8.0 * FILE_LEAD * f->open_s);
+    /* (after a short look TCP has only just begun: the one will be faster than that by then) */
+    const double by_then = known_slow(f) && s_slow_rate > rate ? s_slow_rate : rate;
+    int64_t lead = (int64_t)(by_then / 8.0 * FILE_LEAD * f->open_s);
     lead = lead < FILE_LEAD_MIN ? FILE_LEAD_MIN : lead > FILE_LEAD_MAX ? FILE_LEAD_MAX : lead;
     const int64_t from = f->pos + lead;
     if (from >= f->size)
@@ -154,7 +202,7 @@ static void many_start(evo_file_io *f, double rate)
     if (av_opt_get(f->one, "location", AV_OPT_SEARCH_CHILDREN, &location) < 0)
         location = NULL;
     const evo_range_config cfg = {location ? (const char *)location : f->url, f->headers, f->user_agent,
-                                  f->size, f->bitrate, stopped, f};
+                                  f->size, f->bitrate, many_window(), stopped, hungry, f};
     f->many = evo_range_open(&cfg, from);
     av_free(location);
     if (!f->many) {
@@ -163,8 +211,11 @@ static void many_start(evo_file_io *f, double rate)
                rate / 1e6, (double)f->bitrate / 1e6);
         return;
     }
-    f->many_since = now_s();
+    f->many_since = f->said_at = now_s();
     f->many_lead = lead;
+    host_of(f->url, s_slow_host);
+    s_slow_bitrate = f->bitrate;
+    s_slow_rate = by_then;
     evo_bt("nuvio: net: one connection brings %.1f Mbit/s, too slow for a file of %.1f - on over %d from byte %lld of %lld",
            rate / 1e6, (double)f->bitrate / 1e6, evo_range_first_conns(f->bitrate), (long long)from, (long long)f->size);
 }
@@ -177,7 +228,8 @@ static void meter(evo_file_io *f, int n, double waited)
         f->meter_since = t - waited;
     f->meter_waited += waited;
     f->meter_bytes += n;
-    const double took = t - f->meter_since, look = f->bitrate >= FILE_LOW_BITRATE ? FILE_METER_S : FILE_METER_LOW_S;
+    const double took = t - f->meter_since;
+    const double look = known_slow(f) ? FILE_METER_KNOWN_S : f->bitrate >= FILE_LOW_BITRATE ? FILE_METER_S : FILE_METER_LOW_S;
     if (took < look) {
         if (f->half_at <= 0.0 && took >= look / 2.0) {
             f->half_at = t;
@@ -195,6 +247,26 @@ static void meter(evo_file_io *f, int n, double waited)
         many_start(f, rate);
     meter_reset(f);
 }
+
+#if defined(JELLY5_LOG_HOST) || defined(JELLY5_AVDIAG)
+/* What holds a film back, for the log: a line that loses packets shows as a long round trip
+ * with all of them bringing little; a server that is slow with the file as a long part of
+ * its own, or as few of them bringing. */
+static void say_numbers(evo_file_io *f, double t)
+{
+    if (t - f->said_at < FILE_SAY_S)
+        return;
+    f->said_at = t;
+    evo_range_counts k;
+    evo_range_numbers(f->many, &k);
+    evo_bt("nuvio: net: %d connections, %.1f of them bringing %.1f Mbit/s; waited for %.0f %% of the time, %.1f of %lld MB ahead; "
+           "round trip %d ms, the server's part %d ms; %d taken over, %d lost",
+           k.conns, k.bringing, k.mbps, k.waited * 100.0, (double)k.ahead / 1048576.0, (long long)(k.window >> 20),
+           k.rtt_ms, k.answer_ms, k.taken_over, k.lost);
+}
+#else
+#define say_numbers(f, t) ((void)(f), (void)(t))
+#endif
 
 /* --- pb's callbacks (the demuxer's thread) --------------------------------------- */
 
@@ -230,6 +302,7 @@ static int file_read(void *opaque, uint8_t *buf, int size)
                     __atomic_store_n(&s_conns, conns, __ATOMIC_RELAXED);
                     f->told_at = t;
                 }
+                say_numbers(f, t);
                 return given(f, n);
             }
             if (n == EVO_RANGE_STOPPED)

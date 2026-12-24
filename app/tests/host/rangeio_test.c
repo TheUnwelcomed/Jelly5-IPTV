@@ -2,7 +2,7 @@
  * Jelly5 — Jellyfin for PS5
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Host test of JELLY5_MANYCONN_V1's reader (evo_range_io.c) against rangeio_server.py,
+ * Host test of JELLY5_MANYCONN_V2's reader (evo_range_io.c) against rangeio_server.py,
  * a server a round trip away whose connections carry one window each, and which can
  * misbehave: every byte is checked against its place in the file, in order and after
  * seeks, over http and https.
@@ -139,14 +139,14 @@ static void test_heads(void)
 
 static void test_rules(void)
 {
-    CHECK(evo_range_first_conns(0) == 2 && evo_range_first_conns(10000000) == 2 && evo_range_first_conns(20000000) == 2, "two at least");
-    CHECK(evo_range_first_conns(40000000) == 4 && evo_range_first_conns(60000000) == 6, "more for a file that needs more");
-    CHECK(evo_range_first_conns(100000000) == EVO_RANGE_CONNS && evo_range_first_conns(1000000000) == EVO_RANGE_CONNS, "and no more than six");
-    CHECK(evo_range_chunk_bytes(0, 1) == EVO_RANGE_CHUNK_FIRST && evo_range_chunk_bytes(0, 0) == EVO_RANGE_CHUNK_FIRST, "the first: 1 MB");
-    CHECK(evo_range_chunk_bytes(3.9e6, 0) == 7800000 && evo_range_chunk_bytes(3.9e6, 1) == EVO_RANGE_CHUNK_FIRST, "31 Mbit/s: two seconds of it, 1 MB just here");
-    CHECK(evo_range_chunk_bytes(1e9, 0) == EVO_RANGE_CHUNK_MAX, "a fast line: 8 MB");
-    CHECK(evo_range_chunk_bytes(4e5, 0) == 800000 && evo_range_chunk_bytes(4e5, 1) == 800000, "a slow one: less, at the start too");
-    CHECK(evo_range_chunk_bytes(1000, 0) == EVO_RANGE_CHUNK_MIN, "a very slow one: 512 KB");
+    CHECK(evo_range_first_conns(0) == 2 && evo_range_first_conns(10000000) == 2 && evo_range_first_conns(18000000) == 2, "two at least");
+    CHECK(evo_range_first_conns(40000000) == 5 && evo_range_first_conns(50600000) == 6, "more for a file that needs more");
+    CHECK(evo_range_first_conns(150000000) == EVO_RANGE_CONNS && evo_range_first_conns(1000000000) == EVO_RANGE_CONNS, "and no more than there may be");
+    CHECK(evo_range_piece_bytes(0, 1) == EVO_RANGE_PIECE_FIRST && evo_range_piece_bytes(0, 0) == EVO_RANGE_PIECE_FIRST, "the first: 512 KB");
+    CHECK(evo_range_piece_bytes(1e6, 0) == 2000000 && evo_range_piece_bytes(1e6, 1) == 700000, "8 Mbit/s: two seconds of it, less in a hurry");
+    CHECK(evo_range_piece_bytes(1e9, 0) == EVO_RANGE_PIECE_MAX, "a fast line: 4 MB");
+    CHECK(evo_range_piece_bytes(2e5, 0) == 400000, "a slow one: less");
+    CHECK(evo_range_piece_bytes(1000, 0) == EVO_RANGE_PIECE_MIN, "a very slow one: 256 KB");
 }
 
 /* --- against the server ------------------------------------------------------------ */
@@ -184,11 +184,15 @@ static void server_counts(int *requests, int *connections, int *most)
 static int never(void *o) { (void)o; return 0; }
 static int after(void *o) { return now_s() > *(double *)o; }
 
+static int64_t window;   /* what the readers may hold, 0 as much as they like */
+static int hungry;       /* 1: their player has nothing left */
+static int is_hungry(void *o) { (void)o; return hungry; }
+
 static evo_range_io *open_at(int tls, const char *path, int64_t bitrate, int64_t pos, int (*stop)(void *), void *opaque)
 {
     char url[256];
     snprintf(url, sizeof url, "%s://127.0.0.1:%d/%s", tls ? "https" : "http", tls ? https_port : http_port, path);
-    const evo_range_config c = {url, "X-Test: 1\r\n", "Jelly5 host test", file_bytes, bitrate, stop ? stop : never, opaque};
+    const evo_range_config c = {url, "X-Test: 1\r\n", "Jelly5 host test", file_bytes, bitrate, window, stop ? stop : never, is_hungry, opaque};
     return evo_range_open(&c, pos);
 }
 
@@ -248,7 +252,7 @@ static void test_speed(void)
     printf("  %.0f MB over connections of 32 Mbit/s: %.1f s, %.0f Mbit/s, %d requests, %d connections, %d at once\n",
            (double)file_bytes / 1e6, took, mbit, q, c, most);
     CHECK_TIME(mbit > 3.0 * 32, "three times what one connection carries, at least (%.0f Mbit/s)", mbit);
-    CHECK(most <= EVO_RANGE_CONNS && c <= EVO_RANGE_CONNS, "six connections at most, each kept (%d, %d at once)", c, most);
+    CHECK(most <= EVO_RANGE_CONNS && c <= EVO_RANGE_CONNS, "no more connections than there may be, each kept (%d, %d at once)", c, most);
     const double tls = whole_file(1, "ok?rtt=20&win=80000", 80000000);
     printf("  the same over https: %.1f s, %.0f Mbit/s\n", tls, (double)file_bytes * 8 / tls / 1e6);
     CHECK_TIME((double)file_bytes * 8 / tls / 1e6 > 3.0 * 32, "https: the same");
@@ -289,7 +293,7 @@ static void test_refusals(void)
         evo_range_close(r);
     }
     evo_range_io *r;
-    evo_range_config c = {"http://127.0.0.1:1/x", NULL, NULL, file_bytes, 50000000, never, NULL};
+    evo_range_config c = {"http://127.0.0.1:1/x", NULL, NULL, file_bytes, 50000000, 0, never, NULL, NULL};
     CHECK(evo_range_open(&c, file_bytes) == NULL && evo_range_open(&c, -1) == NULL, "no place outside the file");
     c.url = "http://no-such-host.invalid/x";
     CHECK(evo_range_open(&c, 0) == NULL, "a name nobody knows");
@@ -422,8 +426,88 @@ static void test_widens(void)
     while (now_s() - began < 6.5 && at < file_bytes)
         at += read_on(r, at, 200000, &rc);
     evo_range_stats(r, NULL, &conns1, NULL);
-    CHECK(conns0 == 3, "three to begin with (%d)", conns0);
+    CHECK(conns0 == 4, "four to begin with (%d)", conns0);
     CHECK_TIME(conns1 > conns0, "connections of 12 Mbit/s for a file of 30: %d, then %d", conns0, conns1);
+    evo_range_close(r);
+}
+
+/* One connection in four brings next to nothing: what it holds up is taken from it. */
+static void test_lame(void)
+{
+    int q, c, most, rc = 1;
+    server_counts(&q, &c, &most);
+    hungry = 1;
+    evo_range_io *r = open_at(0, "lame?rtt=20&win=80000", 80000000, 0, NULL, NULL);
+    if (!r)
+        return;
+    double began = now_s(), longest = 0;
+    int64_t at = 0;
+    while (at < file_bytes) {   /* (the longest the reader stands still at one place) */
+        const double t = now_s();
+        const int64_t n = read_on(r, at, 100000, &rc);
+        if (now_s() - t > longest)
+            longest = now_s() - t;
+        at += n;
+        if (n <= 0)
+            break;
+    }
+    const double took = now_s() - began;
+    evo_range_counts k;
+    evo_range_numbers(r, &k);
+    CHECK(at == file_bytes, "lame: %lld of %lld bytes (%d, %s)", (long long)at, (long long)file_bytes, rc, evo_range_why(r));
+    printf("  one connection in four lame: %.1f s, %.0f Mbit/s, still for %.1f s at most, %d pieces taken over\n", took,
+           (double)file_bytes * 8 / took / 1e6, longest, k.taken_over);
+    CHECK(k.taken_over > 0, "lame: something is taken over");
+    CHECK_TIME(took < 6.0 && longest < 4.0, "lame: the others make up for it (%.1f s, %.1f s still)", took, longest);
+    CHECK(k.conns >= 6 && k.conns <= EVO_RANGE_CONNS && k.window == EVO_RANGE_WINDOW && k.rtt_ms >= 0 && k.mbps > 10 && k.waited > 0,
+          "the log's numbers (%d, %lld, %d, %.0f, %.2f)", k.conns, (long long)k.window, k.rtt_ms, k.mbps, k.waited);
+    evo_range_close(r);
+    hungry = 0;
+}
+
+/* Servers that do not take a request before the last answer's end: found out, and asked one at a time. */
+static void test_unqueued(void)
+{
+    double t = whole_file(0, "hasty?rtt=10&win=80000", 80000000);
+    printf("  a server that hangs up on a queued request: %.1f s\n", t);
+    CHECK_TIME(t < 8.0, "hasty: %.1f s", t);
+    t = whole_file(0, "deaf?rtt=10&win=80000", 80000000);
+    printf("  a server that loses it: %.1f s\n", t);
+    CHECK_TIME(t < 14.0, "deaf: found out after one wait of 5 s (%.1f s)", t);
+}
+
+/* A small window and a reader that takes its time: never more than there is room for, and
+ * every byte in its place, round and round the window. */
+static void test_small_window(void)
+{
+    window = 13 << 20;
+    evo_range_io *r = open_at(0, "ok", 80000000, 0, NULL, NULL);
+    window = 0;
+    CHECK(r != NULL, "a small window: opens");
+    if (!r)
+        return;
+    int rc = 1;
+    int64_t at = 0, most = 0;
+    unsigned seed = 5;
+    while (at < file_bytes) {
+        seed = seed * 1103515245u + 12345u;
+        const int64_t n = read_on(r, at, 1 + (seed >> 8) % 3000000, &rc);
+        if (n <= 0)
+            break;
+        at += n;
+        if ((seed >> 5) % 3 == 0)
+            usleep((seed >> 9) % 60000);
+        evo_range_counts k;
+        evo_range_numbers(r, &k);
+        CHECK(k.window == 13 << 20 && k.ahead <= k.window, "%lld bytes ahead in a window of %lld", (long long)k.ahead, (long long)k.window);
+        most = k.ahead > most ? k.ahead : most;
+        if ((seed >> 7) % 5 == 0 && at > 3000000) {   /* back a little, as a demuxer goes */
+            at -= (seed >> 11) % 3000000;
+            evo_range_seek(r, at);
+        }
+    }
+    CHECK(at == file_bytes, "a small window: %lld of %lld bytes (%d, %s)", (long long)at, (long long)file_bytes, rc, evo_range_why(r));
+    CHECK(most > 4 << 20, "a small window: it is made use of (%lld)", (long long)most);
     evo_range_close(r);
 }
 
@@ -465,6 +549,9 @@ int main(int argc, char **argv)
     test_window();
     test_follow();
     test_widens();
+    test_lame();
+    test_unqueued();
+    test_small_window();
     test_misbehaving();
     test_refusals();
     test_closes();
