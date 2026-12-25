@@ -253,6 +253,10 @@ static std::vector<Shown> *s_noted = nullptr;
 
 void note(std::vector<Shown> *to) { s_noted = to; }
 
+static std::vector<gfx::Rect> *s_places = nullptr;
+
+void places(std::vector<gfx::Rect> *to) { s_places = to; }
+
 static Placeholder s_placeholder = nullptr;
 
 void set_placeholder(Placeholder p) { s_placeholder = p; }
@@ -264,6 +268,8 @@ void draw(const gfx::Rect &r, const std::string &url, const std::string &hash, i
     const float a = t ? fade(url) : 0.f;
     if (s_noted && t)
         s_noted->push_back({r, url, hash, max_w, max_h, radius, opacity});
+    if (s_places && opacity > 0.5f && r.w > 90 && r.h > 90 && r.w < 900 && r.h < 900)
+        s_places->push_back(r);
     if (a < 1.f) {
         if (const gfx::Texture *ph = blurhash(hash))
             gfx::image(r, ph, opacity, radius, true);

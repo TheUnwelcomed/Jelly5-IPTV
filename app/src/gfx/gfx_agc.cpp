@@ -1031,10 +1031,15 @@ void Drawing::take()
     const size_t first = m_v.size();
     if (first + (size_t)s_mesh.nv > 65535)
         return;
+    m_v.resize(first + (size_t)s_mesh.nv);
+    Vertex *const v = m_v.data() + first;
     for (int i = 0; i < s_mesh.nv; i++)
-        m_v.push_back({s_mesh.v[i].x, s_mesh.v[i].y, s_mesh.v[i].rgba});
+        v[i] = {s_mesh.v[i].x, s_mesh.v[i].y, s_mesh.v[i].rgba};
+    const size_t from = m_i.size();
+    m_i.resize(from + (size_t)s_mesh.ni);
+    uint16_t *const t = m_i.data() + from;
     for (int i = 0; i < s_mesh.ni; i++)
-        m_i.push_back((uint16_t)(first + s_mesh.i[i]));
+        t[i] = (uint16_t)(first + s_mesh.i[i]);
 }
 
 void Drawing::line(const Inked *p, int n, bool closed, bool soft)
@@ -1084,10 +1089,15 @@ void Drawing::surface(const Tinted *p, int n, const uint16_t *triangles, int ni)
     const size_t first = m_v.size();
     if (first + (size_t)n > 65535)
         return;
+    m_v.resize(first + (size_t)n);
+    Vertex *const v = m_v.data() + first;
     for (int i = 0; i < n; i++)
-        m_v.push_back({p[i].x, p[i].y, plain_premul(p[i].color)});
+        v[i] = {p[i].x, p[i].y, plain_premul(p[i].color)};
+    const size_t from = m_i.size();
+    m_i.resize(from + (size_t)ni);
+    uint16_t *const t = m_i.data() + from;
     for (int i = 0; i < ni; i++)
-        m_i.push_back((uint16_t)(first + triangles[i]));
+        t[i] = (uint16_t)(first + triangles[i]);
 }
 
 void Drawing::draw(float dx, float dy, float opacity) const

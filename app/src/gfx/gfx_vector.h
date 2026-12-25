@@ -158,17 +158,22 @@ inline void mesh_shape(Mesh &m, const Point *p, int n, Point centre, float feath
 inline int hull(const Point *all, int n, Point *out, int most)
 {
     /* Those between the eight that are farthest out each way are none of it: most of them. */
-    static const float way[8][2] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
     Point p[1024], far[8];
     n = std::min(n, 1024);
     if (n < 3 || most < 3)
         return 0;
-    for (int k = 0; k < 8; k++) {
-        float best = -1e30f;
+    {   /* to the right, down there, down and so on; and each way back */
+        float best[8];
+        std::fill(best, best + 8, -1e30f);
+        std::fill(far, far + 8, all[0]);
         for (int i = 0; i < n; i++) {
-            const float d = all[i].x * way[k][0] + all[i].y * way[k][1];
-            if (d > best)
-                best = d, far[k] = all[i];
+            const float d[4] = {all[i].x, all[i].x + all[i].y, all[i].y, all[i].y - all[i].x};
+            for (int k = 0; k < 4; k++) {
+                if (d[k] > best[k])
+                    best[k] = d[k], far[k] = all[i];
+                if (-d[k] > best[k + 4])
+                    best[k + 4] = -d[k], far[k + 4] = all[i];
+            }
         }
     }
     int left = 0;
@@ -182,42 +187,59 @@ inline int hull(const Point *all, int n, Point *out, int most)
             p[left++] = all[i];
     }
     n = left;
-    int at = 0, m = 0;
-    for (int i = 1; i < n; i++)
-        if (p[i].x < p[at].x || (p[i].x == p[at].x && p[i].y < p[at].y))
-            at = i;
-    const int first = at;
-    do {   /* on to the one that has no other to its side */
-        out[m++] = p[at];
-        int next = at == 0 ? 1 : 0;
-        for (int i = 0; i < n; i++) {
-            const float ax = p[next].x - p[at].x, ay = p[next].y - p[at].y, bx = p[i].x - p[at].x, by = p[i].y - p[at].y;
-            const float side = ax * by - ay * bx;
-            if (side < 0 || (side == 0 && bx * bx + by * by > ax * ax + ay * ay))
-                next = i;
-        }
-        at = next;
-    } while (at != first && m < most);
+    /* from the left to the right, and back again; what turns the wrong way is dropped */
+    std::sort(p, p + n, [](const Point &a, const Point &b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+    Point round[2 * 1024 + 1];
+    int m = 0;
+    const auto on = [&](const Point &q, int least) {
+        while (m >= least && (round[m - 1].x - round[m - 2].x) * (q.y - round[m - 2].y) - (round[m - 1].y - round[m - 2].y) * (q.x - round[m - 2].x) <= 0)
+            m--;
+        round[m++] = q;
+    };
+    for (int i = 0; i < n; i++)
+        on(p[i], 2);
+    for (int i = n - 2, least = m + 1; i >= 0; i--)
+        on(p[i], least);
+    m = std::min(most, std::max(1, m - 1));        /* (the last is the first again) */
+    std::copy(round, round + m, out);
     return m;
 }
 
+/* A glow's corners, on a circle of 1, and its triangles, wound as Mesh::tri does; worked out once: there
+ * are hundreds of glows in a picture. A small one needs fewer: a tenth of a point is all that is lost. */
+struct GlowRing {
+    int n = 0;
+    float x[32], y[32];
+    uint16_t i[9 * 32];
+    explicit GlowRing(int sides) : n(sides)
+    {
+        for (int k = 0; k < n; k++) {
+            const float a = 6.2831853f * (float)k / (float)n;
+            x[k] = std::cos(a), y[k] = std::sin(a);
+            const uint16_t p = (uint16_t)(1 + 2 * k), q = (uint16_t)(1 + 2 * ((k + 1) % n));
+            const uint16_t t[9] = {0, p, q, p, (uint16_t)(p + 1), q, q, (uint16_t)(p + 1), (uint16_t)(q + 1)};
+            std::copy(t, t + 9, i + 9 * k);
+        }
+    }
+    static const GlowRing &of(float r)
+    {
+        static const GlowRing ten(10), sixteen(16), twentyfour(24), thirtytwo(32);
+        return r < 8 ? ten : r < 24 ? sixteen : r < 80 ? twentyfour : thirtytwo;
+    }
+};
+
 inline void mesh_glow(Mesh &m, Point c, float rx, float ry, uint32_t color)
 {
-    m.nv = m.ni = 0;
-    constexpr int kRound = 32;
+    const GlowRing &ring = GlowRing::of(std::max(rx, ry));
     const uint32_t half = mesh_mix(0, color, 0.34f);   /* falls off as light does, not as a cone */
-    const int mid = m.add(c.x, c.y, color);
-    for (int i = 0; i < kRound; i++) {
-        const float a = 6.2831853f * (float)i / kRound, x = std::cos(a), y = std::sin(a);
-        m.add(c.x + x * rx * 0.45f, c.y + y * ry * 0.45f, half);
-        m.add(c.x + x * rx, c.y + y * ry, 0);
+    m.v[0] = {c.x, c.y, color};
+    for (int i = 0; i < ring.n; i++) {
+        const float x = ring.x[i] * rx, y = ring.y[i] * ry;
+        m.v[1 + 2 * i] = {c.x + x * 0.45f, c.y + y * 0.45f, half};
+        m.v[2 + 2 * i] = {c.x + x, c.y + y, 0};
     }
-    for (int i = 0; i < kRound; i++) {
-        const int a = 1 + 2 * i, b = 1 + 2 * ((i + 1) % kRound);
-        m.tri(mid, a, b);
-        m.tri(a, a + 1, b);
-        m.tri(b, a + 1, b + 1);
-    }
+    m.nv = 1 + 2 * ring.n, m.ni = 9 * ring.n;
+    std::copy(ring.i, ring.i + m.ni, m.i);
 }
 
 } // namespace gfx

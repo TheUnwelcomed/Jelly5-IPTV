@@ -51,6 +51,8 @@ struct Shown {
     float radius = 0, opacity = 1;
 };
 void note(std::vector<Shown> *to);
+/* The same, but only where they are: posters and the like, nothing as large as a page. */
+void places(std::vector<gfx::Rect> *to);
 using Placeholder = void (*)(const gfx::Rect &r, float radius, float opacity);
 void set_placeholder(Placeholder p);
 
