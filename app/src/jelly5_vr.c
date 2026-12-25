@@ -1054,6 +1054,7 @@ int jelly5_vr_controllers(uint32_t *buttons, uint8_t sticks[4])
 void jelly5_vr_input(uint32_t *pressed, uint32_t held)
 {
     const uint32_t R3 = 0x00000004u;   /* NUVIO_BTN_R3 */
+    uint32_t tap = 0;
     const uint64_t now = sceKernelGetProcessTime();
 #ifdef JELLY5_LOG_HOST
     if (g.active && (held & ~R3))   /* moving about: a shot once it settles */
@@ -1086,9 +1087,11 @@ void jelly5_vr_input(uint32_t *pressed, uint32_t held)
         g.r3_down = 0;
         if (!g.r3_fired && g.active)
             jelly5_vr_recenter();
+        else if (!g.r3_fired)
+            tap = R3;   /* on the TV a tap is the menus' own; as it is let go, for it might have been a hold */
     }
     if (pressed)
-        *pressed &= ~R3;
+        *pressed = (*pressed & ~R3) | tap;
 }
 
 void jelly5_vr_set_cinema(int on)

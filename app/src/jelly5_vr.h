@@ -31,7 +31,8 @@ typedef struct jelly5_vr_probe_result {
 int jelly5_vr_probe(int user_id, jelly5_vr_probe_result *out);
 
 /* Render thread, once per controller poll: hold R3 (0.8 s) toggles VR, a tap
- * recentres while in VR. R3 is taken out of `pressed`. */
+ * recentres while in VR. R3 is taken out of `pressed`; a tap on the TV is put
+ * into it as the button is let go. */
 void jelly5_vr_input(uint32_t *pressed, uint32_t held);
 /* The PS VR2 Sense controllers (once the headset is set up): their buttons
  * in scePad's bits, and their sticks (left x, y, right x, y; 128 the

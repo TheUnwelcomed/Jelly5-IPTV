@@ -1622,6 +1622,7 @@ extern "C" void nuvio_player_run(const char *json)
             std::memset(&in, 0, sizeof in);   /* the app has the controller */
         else
             nuvio_input_poll(&in);
+        in.pressed &= ~(uint32_t)NUVIO_BTN_R3;   /* Jelly5-IPTV: a tap of it is the menus' alone (jelly5_vr.h) */
         if (!headless)
             jelly5_vr_auto(settings::get().local.vr_auto ? 1 : 0);   /* the headset on: VR, off: the TV */
         if (nuvio_control_take_stop() || nuvio_control_quit_requested() || (stop && *stop)) {
