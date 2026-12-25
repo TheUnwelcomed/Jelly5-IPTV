@@ -2,7 +2,7 @@
  * Jelly5 — Jellyfin for PS5
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Jelly5-IPTV: the meshes of gfx::stroke, gfx::shape and gfx::glow: small vector art
+ * Jelly5-IPTV: the meshes of gfx::stroke, gfx::line, gfx::shape and gfx::glow: small vector art
  * with soft edges, sharp at any scale (an edge's last pixel fades out in the vertices'
  * colours, so nothing needs a texture or multisampling). Pure geometry, no GPU in it.
  */
@@ -61,7 +61,7 @@ inline Point mesh_unit(float x, float y)
 }
 
 /* The normal at point i, long enough that a line keeps its width round a corner. */
-inline Point mesh_normal(const Point *p, int n, int i, bool closed)
+template <class P> Point mesh_normal(const P *p, int n, int i, bool closed)
 {
     const int before = i > 0 ? i - 1 : closed ? n - 1 : i, after = i + 1 < n ? i + 1 : closed ? 0 : i;
     Point d1 = mesh_unit(p[i].x - p[before].x, p[i].y - p[before].y);
@@ -77,24 +77,20 @@ inline Point mesh_normal(const Point *p, int n, int i, bool closed)
     return {m.x / k, m.y / k};
 }
 
-/* feather: how wide an edge's fade is. */
-inline void mesh_stroke(Mesh &m, const Point *p, int n, bool closed, float width, float feather, uint32_t from, uint32_t to)
+/* Point i of a line: `width` wide there, its edges fading over `feather`. */
+inline void mesh_across(Mesh &m, Point at, Point normal, float width, float feather, uint32_t color)
 {
-    m.nv = m.ni = 0;
-    n = std::min(n, kMeshPoints);
-    if (n < 2 || width <= 0.f)
-        return;
     const float inner = std::max(0.f, (width - feather) / 2.f), outer = (width + feather) / 2.f;
     /* Thinner than its edges are: as much light as that width has, over theirs. */
-    const float thin = width < feather ? 2.f * width / (width + feather) : 1.f;
-    for (int i = 0; i < n; i++) {
-        const Point q = mesh_normal(p, n, i, closed);
-        const uint32_t c = mesh_mix(0, mesh_mix(from, to, (float)i / (float)(n - 1)), thin);
-        m.add(p[i].x - q.x * outer, p[i].y - q.y * outer, 0);
-        m.add(p[i].x - q.x * inner, p[i].y - q.y * inner, c);
-        m.add(p[i].x + q.x * inner, p[i].y + q.y * inner, c);
-        m.add(p[i].x + q.x * outer, p[i].y + q.y * outer, 0);
-    }
+    const uint32_t c = width < feather ? mesh_mix(0, color, 2.f * std::max(0.f, width) / (width + feather)) : color;
+    m.add(at.x - normal.x * outer, at.y - normal.y * outer, 0);
+    m.add(at.x - normal.x * inner, at.y - normal.y * inner, c);
+    m.add(at.x + normal.x * inner, at.y + normal.y * inner, c);
+    m.add(at.x + normal.x * outer, at.y + normal.y * outer, 0);
+}
+
+inline void mesh_along(Mesh &m, int n, bool closed)
+{
     for (int i = 0; i < (closed ? n : n - 1); i++) {
         const int a = 4 * i, b = 4 * ((i + 1) % n);
         for (int k = 0; k < 3; k++) {
@@ -102,6 +98,30 @@ inline void mesh_stroke(Mesh &m, const Point *p, int n, bool closed, float width
             m.tri(b + k, a + k + 1, b + k + 1);
         }
     }
+}
+
+/* feather: how wide an edge's fade is. */
+inline void mesh_stroke(Mesh &m, const Point *p, int n, bool closed, float width, float feather, uint32_t from, uint32_t to)
+{
+    m.nv = m.ni = 0;
+    n = std::min(n, kMeshPoints);
+    if (n < 2 || width <= 0.f)
+        return;
+    for (int i = 0; i < n; i++)
+        mesh_across(m, p[i], mesh_normal(p, n, i, closed), width, feather, mesh_mix(from, to, (float)i / (float)(n - 1)));
+    mesh_along(m, n, closed);
+}
+
+/* p's colours are premultiplied here; soft: light rather than a line. */
+inline void mesh_line(Mesh &m, const Inked *p, int n, bool closed, bool soft, float feather)
+{
+    m.nv = m.ni = 0;
+    n = std::min(n, kMeshPoints);
+    if (n < 2)
+        return;
+    for (int i = 0; i < n; i++)
+        mesh_across(m, {p[i].x, p[i].y}, mesh_normal(p, n, i, closed), soft ? p[i].width / 2 : p[i].width, soft ? p[i].width / 2 : feather, p[i].color);
+    mesh_along(m, n, closed);
 }
 
 inline void mesh_shape(Mesh &m, const Point *p, int n, Point centre, float feather, uint32_t top, uint32_t bottom)

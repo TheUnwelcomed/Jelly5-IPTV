@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct ui_image;
 
@@ -56,6 +57,22 @@ int texture_height(const Texture *t);
 /* Multiply the opacity of everything that follows (nests). */
 void push_opacity(float a);
 void pop_opacity();
+
+/* Jelly5-IPTV, JELLY5_THEMES_V1: the colours everything is drawn in, so far from one theme to
+ * another (gfx_tone.h). */
+struct Tone;
+void set_tones(const Tone &from, const Tone &to, float t);
+/* What is drawn between the two keeps its own colours (a theme's own scenery); or is a jellyfish. */
+void push_plain();
+void pop_plain();
+void push_life();
+void pop_life();
+/* A picture between the two is seen so much more as it is (1: quite), whatever the theme sees it through. */
+void push_bright(float much);
+void pop_bright();
+/* What is drawn between the two is k times as large, its (0, 0) at (x, y) of what is around it. */
+void push_place(float x, float y, float k);
+void pop_place();
 
 /* Clip everything that follows to r (axis-aligned scissor), or reset. */
 void push_scissor(const Rect &r);
@@ -102,6 +119,12 @@ struct Point {
  * the last point joined to the first; soft: light rather than a line, strongest in its
  * middle and gone at its edges. */
 void stroke(const Point *p, int n, float width, uint32_t from, uint32_t to, bool closed = false, bool soft = false);
+/* The same, each point in a colour and with a width of its own. */
+struct Inked {
+    float x = 0, y = 0, width = 1;
+    uint32_t color = 0;
+};
+void line(const Inked *p, int n, bool closed = false, bool soft = false);
 /* The shape n points go round, all of them in sight of `centre`, filled: `top` at its
  * highest point to `bottom` at its lowest. */
 void shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom);
@@ -114,6 +137,43 @@ struct Tinted {
     uint32_t color = 0;
 };
 void surface(const Tinted *p, int n, const uint16_t *triangles, int ni);
+/* A picture on any such surface: each point has its place in the texture (0..1) too, and the
+ * colour the picture is seen through there. */
+struct Placed {
+    float x = 0, y = 0, u = 0, v = 0;
+    uint32_t color = 0xffffffffu;
+};
+void picture(const Texture *t, const Placed *p, int n, const uint16_t *triangles, int ni);
+/* Many of all these as one: made once, drawn as often as one likes, wherever it is wanted, in
+ * one draw. Its colours are as given: no opacity and no theme is in them. */
+class Drawing {
+public:
+    void clear();
+    bool empty() const { return m_i.empty(); }
+    /* false: it was made for another panel's pixels; make it anew. */
+    bool good() const;
+    void line(const Inked *p, int n, bool closed = false, bool soft = false);
+    void shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom);
+    /* All that is below a line of points, from the left to the right, down to `foot`. */
+    void below(const Point *p, int n, float foot, uint32_t top, uint32_t bottom);
+    void glow(Point centre, float rx, float ry, uint32_t color);
+    void surface(const Tinted *p, int n, const uint16_t *triangles, int ni);
+    void draw(float dx = 0, float dy = 0, float opacity = 1) const;
+
+    struct Vertex {
+        float x, y;
+        uint32_t rgba;                         /* premultiplied */
+    };
+
+private:
+    std::vector<Vertex> m_v;
+    std::vector<uint16_t> m_i;
+    float m_scale = 0;
+    void take();
+};
+/* What is drawn between the two is light: it is added to what is there, and hides nothing of it. */
+void push_light();
+void pop_light();
 /* A soft drop shadow for a rounded box at r. */
 void shadow(const Rect &r, float radius, float blur, float opacity, float dy = 0);
 

@@ -11,6 +11,7 @@
  */
 #include "gfx.h"
 #include "gfx_pool.h"
+#include "gfx_tone.h"
 #include "gfx_vector.h"
 
 #include "ui_canvas.h"
@@ -79,15 +80,44 @@ struct Pending {
 };
 std::vector<Pending> s_graveyard;   /* textures waiting out the frames in flight */
 
-uint32_t premul(uint32_t argb, float opacity = 1.f)
+Tone s_tone[2];                   /* gfx_tone.h: from the one to the other, so far */
+float s_toned = 0.f;
+int s_plain = 0, s_life = 0;
+std::vector<float> s_bright;
+struct {
+    uint32_t in = 0, out = 0, of = 0;
+} s_colours[512];                 /* the same few colours come by all the time */
+uint32_t s_colours_of = 1;
+int s_light = 0;                  /* push_light: light is colour without cover */
+
+uint32_t premul_as_it_is(uint32_t argb, float opacity = 1.f)
 {
     const float a = ((argb >> 24) & 0xff) / 255.f * std::max(0.f, std::min(1.f, opacity)) * s_opacity;
     const uint32_t r = (uint32_t)(((argb >> 16) & 0xff) * a + 0.5f);
     const uint32_t g = (uint32_t)(((argb >> 8) & 0xff) * a + 0.5f);
     const uint32_t b = (uint32_t)((argb & 0xff) * a + 0.5f);
-    const uint32_t A = (uint32_t)(a * 255.f + 0.5f);
+    const uint32_t A = s_light ? 0u : (uint32_t)(a * 255.f + 0.5f);
     return r | (g << 8) | (b << 16) | (A << 24);
 }
+
+uint32_t in_theme(uint32_t argb)
+{
+    if (s_plain || (s_tone[0].plain && s_tone[1].plain))
+        return argb;
+    const uint32_t rgb = argb & 0xffffffu, key = rgb | (s_life ? 0x81000000u : 0x80000000u);
+    auto &c = s_colours[(key * 2654435761u) >> 23];
+    if (c.in != key || c.of != s_colours_of)
+        c = {key, toned(rgb | 0xff000000u, s_tone[0], s_tone[1], s_toned, s_life > 0) & 0xffffffu, s_colours_of};
+    return (argb & 0xff000000u) | c.out;
+}
+
+uint32_t premul(uint32_t argb, float opacity = 1.f) { return premul_as_it_is(in_theme(argb), opacity); }
+
+uint32_t picture_tint(const Rect &r)
+{
+    return s_plain ? 0xffffffffu : brighter(toned_picture(r, s_tone[0], s_tone[1], s_toned), s_bright.empty() ? 0.f : s_bright.back());
+}
+float in_theme(const Rect &r, float radius) { return s_plain ? radius : toned_radius(r, radius, s_tone[0], s_tone[1], s_toned); }
 
 void free_texture_now(Texture *t)
 {
@@ -853,20 +883,63 @@ static void restore_scissor()
     }
 }
 
+void set_tones(const Tone &from, const Tone &to, float t)
+{
+    s_tone[0] = from, s_tone[1] = to;
+    s_toned = std::max(0.f, std::min(1.f, t));
+    s_colours_of++;
+}
+void push_plain() { s_plain++; }
+void pop_plain() { s_plain--; }
+void push_life() { s_life++; }
+void pop_life() { s_life--; }
+void push_bright(float much) { s_bright.push_back(much); }
+void pop_bright() { s_bright.pop_back(); }
+
+struct Placing {
+    float scale, ox, oy;
+};
+static std::vector<Placing> s_places;
+
+void push_place(float x, float y, float k)
+{
+    s_places.push_back({s_scale, s_ox, s_oy});
+    s_ox += x * s_scale;
+    s_oy += y * s_scale;
+    s_scale *= k;
+    if (!s_scissors.empty()) {        /* the clip around it, in its own measures */
+        const Rect &c = s_scissors.back();
+        s_scissors.push_back({(c.x - x) / k, (c.y - y) / k, c.w / k, c.h / k});
+    }
+}
+
+void pop_place()
+{
+    if (s_places.empty())
+        return;
+    if (!s_scissors.empty())
+        s_scissors.pop_back();
+    s_scale = s_places.back().scale, s_ox = s_places.back().ox, s_oy = s_places.back().oy;
+    s_places.pop_back();
+}
+
 void fill(const Rect &r, uint32_t color, float radius)
 {
+    radius = in_theme(r, radius);
     const uint32_t c = premul(color);
     quad(r, s_white, 0, 0, 1, 1, c, c, c, c, radius);
 }
 
 void fill_vgradient(const Rect &r, uint32_t top, uint32_t bottom, float radius)
 {
+    radius = in_theme(r, radius);
     const uint32_t t = premul(top), b = premul(bottom);
     quad(r, s_white, 0, 0, 1, 1, t, t, b, b, radius);
 }
 
 void fill_hgradient(const Rect &r, uint32_t left, uint32_t right, float radius)
 {
+    radius = in_theme(r, radius);
     const uint32_t l = premul(left), rr = premul(right);
     quad(r, s_white, 0, 0, 1, 1, l, rr, l, rr, radius);
 }
@@ -894,6 +967,16 @@ void stroke(const Point *p, int n, float width, uint32_t from, uint32_t to, bool
     draw_vector();
 }
 
+void line(const Inked *p, int n, bool closed, bool soft)
+{
+    Inked q[kMeshPoints];
+    n = std::min(n, kMeshPoints);
+    for (int i = 0; i < n; i++)
+        q[i] = {p[i].x, p[i].y, p[i].width, premul(p[i].color)};
+    mesh_line(s_mesh, q, n, closed, soft, edge_width());
+    draw_vector();
+}
+
 void shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom)
 {
     mesh_shape(s_mesh, p, n, centre, edge_width(), premul(top), premul(bottom));
@@ -918,6 +1001,128 @@ void surface(const Tinted *p, int n, const uint16_t *triangles, int ni)
     s_scene_fine = false;
 }
 
+void push_light() { s_light++; }
+void pop_light() { s_light--; }
+
+/* --- Drawing ------------------------------------------------------------------------ */
+
+/* The colours of a kept drawing are premultiplied as they are given. */
+static uint32_t plain_premul(uint32_t argb)
+{
+    const uint32_t a = argb >> 24;
+    uint32_t out = a << 24;
+    for (int i = 0; i < 3; i++)
+        out |= (((argb >> (16 - 8 * i)) & 255) * a + 127) / 255 << (8 * i);
+    return out;
+}
+
+void Drawing::clear()
+{
+    m_v.clear();
+    m_i.clear();
+    m_scale = s_scale;
+}
+
+bool Drawing::good() const { return !m_i.empty() && m_scale == s_scale; }
+
+/* What s_mesh holds goes into it (as far as 16 bits count). */
+void Drawing::take()
+{
+    const size_t first = m_v.size();
+    if (first + (size_t)s_mesh.nv > 65535)
+        return;
+    for (int i = 0; i < s_mesh.nv; i++)
+        m_v.push_back({s_mesh.v[i].x, s_mesh.v[i].y, s_mesh.v[i].rgba});
+    for (int i = 0; i < s_mesh.ni; i++)
+        m_i.push_back((uint16_t)(first + s_mesh.i[i]));
+}
+
+void Drawing::line(const Inked *p, int n, bool closed, bool soft)
+{
+    Inked q[kMeshPoints];
+    n = std::min(n, kMeshPoints);
+    for (int i = 0; i < n; i++)
+        q[i] = {p[i].x, p[i].y, p[i].width, plain_premul(p[i].color)};
+    mesh_line(s_mesh, q, n, closed, soft, 1.1f / s_scale);
+    take();
+}
+
+void Drawing::shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom)
+{
+    mesh_shape(s_mesh, p, n, centre, 1.1f / s_scale, plain_premul(top), plain_premul(bottom));
+    take();
+}
+
+void Drawing::below(const Point *p, int n, float foot, uint32_t top, uint32_t bottom)
+{
+    const size_t first = m_v.size();
+    if (n < 2 || first + 3 * (size_t)n > 65535)
+        return;
+    const uint32_t a = plain_premul(top), b = plain_premul(bottom);
+    const float soft = 1.1f / s_scale;
+    for (int i = 0; i < n; i++) {
+        m_v.push_back({p[i].x, p[i].y - soft, 0});
+        m_v.push_back({p[i].x, p[i].y, a});
+        m_v.push_back({p[i].x, foot, b});
+        if (!i)
+            continue;
+        const uint16_t k = (uint16_t)(first + 3 * (size_t)i);
+        const uint16_t t[12] = {(uint16_t)(k - 3), k, (uint16_t)(k - 2), (uint16_t)(k - 2), k, (uint16_t)(k + 1),
+                                (uint16_t)(k - 2), (uint16_t)(k + 1), (uint16_t)(k - 1), (uint16_t)(k - 1), (uint16_t)(k + 1), (uint16_t)(k + 2)};
+        m_i.insert(m_i.end(), t, t + 12);
+    }
+}
+
+void Drawing::glow(Point centre, float rx, float ry, uint32_t color)
+{
+    mesh_glow(s_mesh, centre, rx, ry, plain_premul(color));
+    take();
+}
+
+void Drawing::surface(const Tinted *p, int n, const uint16_t *triangles, int ni)
+{
+    const size_t first = m_v.size();
+    if (first + (size_t)n > 65535)
+        return;
+    for (int i = 0; i < n; i++)
+        m_v.push_back({p[i].x, p[i].y, plain_premul(p[i].color)});
+    for (int i = 0; i < ni; i++)
+        m_i.push_back((uint16_t)(first + triangles[i]));
+}
+
+void Drawing::draw(float dx, float dy, float opacity) const
+{
+    const float a = std::max(0.f, std::min(1.f, opacity)) * s_opacity;
+    if (m_i.empty() || a <= 0.f)
+        return;
+    static std::vector<gfx::Vertex> v;
+    v.resize(m_v.size());
+    const uint32_t k = (uint32_t)(a * 256.f + 0.5f);
+    for (size_t i = 0; i < m_v.size(); i++) {
+        const uint32_t c = m_v[i].rgba;
+        /* two channels at a time */
+        uint32_t rb = ((c & 0x00ff00ffu) * k >> 8) & 0x00ff00ffu, ga = ((c >> 8 & 0x00ff00ffu) * k) & 0xff00ff00u;
+        if (s_light)
+            ga &= 0x0000ffffu;
+        v[i] = {m_v[i].x + dx, m_v[i].y + dy, rb | ga, 0.5f, 0.5f};
+    }
+    if (s_scene)            /* PS VR2: no room for so much at once */
+        return;
+    draw_mesh(v.data(), (int)v.size(), m_i.data(), (int)m_i.size(), s_white, nullptr, 0);
+}
+
+void picture(const Texture *t, const Placed *p, int n, const uint16_t *triangles, int ni)
+{
+    static Vertex v[2048];
+    if (!t || n > 2048)
+        return;
+    for (int i = 0; i < n; i++)
+        v[i] = {p[i].x, p[i].y, premul(p[i].color), p[i].u, p[i].v};
+    s_scene_fine = true;
+    draw_mesh(v, n, triangles, ni, t, nullptr, 0);
+    s_scene_fine = false;
+}
+
 void image(const Rect &r, const Texture *t, float opacity, float radius, bool cover)
 {
     if (!t || opacity <= 0.f)
@@ -935,16 +1140,16 @@ void image(const Rect &r, const Texture *t, float opacity, float radius, bool co
             v1 = 1.f - v0;
         }
     }
-    const uint32_t c = premul(0xffffffffu, opacity);
-    quad(r, t, u0, v0, u1, v1, c, c, c, c, radius);
+    const uint32_t c = premul_as_it_is(picture_tint(r), opacity);
+    quad(r, t, u0, v0, u1, v1, c, c, c, c, in_theme(r, radius));
 }
 
 void image_uv(const Rect &r, const Texture *t, float u0, float v0, float u1, float v1, float opacity, float radius)
 {
     if (!t || opacity <= 0.f)
         return;
-    const uint32_t c = premul(0xffffffffu, opacity);
-    quad(r, t, u0, v0, u1, v1, c, c, c, c, radius);
+    const uint32_t c = premul_as_it_is(picture_tint(r), opacity);
+    quad(r, t, u0, v0, u1, v1, c, c, c, c, in_theme(r, radius));
 }
 
 /* One pass of the separable Gaussian (EVO's ui_backdrop_blur pipe): src is

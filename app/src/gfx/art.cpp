@@ -249,6 +249,10 @@ const gfx::Texture *blurhash(const std::string &hash)
     return t;
 }
 
+static std::vector<Shown> *s_noted = nullptr;
+
+void note(std::vector<Shown> *to) { s_noted = to; }
+
 static Placeholder s_placeholder = nullptr;
 
 void set_placeholder(Placeholder p) { s_placeholder = p; }
@@ -258,6 +262,8 @@ void draw(const gfx::Rect &r, const std::string &url, const std::string &hash, i
 {
     const gfx::Texture *t = get(url, max_w, max_h);
     const float a = t ? fade(url) : 0.f;
+    if (s_noted && t)
+        s_noted->push_back({r, url, hash, max_w, max_h, radius, opacity});
     if (a < 1.f) {
         if (const gfx::Texture *ph = blurhash(hash))
             gfx::image(r, ph, opacity, radius, true);

@@ -14,6 +14,7 @@
 #include "gfx.h"
 
 #include <string>
+#include <vector>
 
 namespace art {
 
@@ -41,6 +42,15 @@ const gfx::Texture *blurhash(const std::string &hash);
 constexpr uint32_t kEmpty = 0xff1a1a20u;
 void draw(const gfx::Rect &r, const std::string &url, const std::string &hash, int max_w, int max_h,
           float radius, float opacity = 1.f, uint32_t empty_color = kEmpty);
+/* What draw() drew, for who wants to go on with the pictures that are on the screen
+ * (Jelly5-IPTV: the scenes of ui/adrift.h). While `to` is set, each is added to it. */
+struct Shown {
+    gfx::Rect r;
+    std::string url, hash;
+    int max_w = 0, max_h = 0;
+    float radius = 0, opacity = 1;
+};
+void note(std::vector<Shown> *to);
 using Placeholder = void (*)(const gfx::Rect &r, float radius, float opacity);
 void set_placeholder(Placeholder p);
 
