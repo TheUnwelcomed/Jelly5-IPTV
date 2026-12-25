@@ -359,5 +359,7 @@ What only the console can show (IPTV-PATCHES.md has each test's steps and what a
     connections, and it plays on.
   - Something added on the server while Jelly5 is open shows by itself (test 13), and Search the
     indexers, under the keyboard in Search (test 14).
+  - Settings, Theme: the six of them, the change from day to night, and each scene of When nobody is
+    there (Themes and pages left alone). A film's own colours are untouched.
 Then send /data/evoplayer/jelly5-diag.log.
 EOF

@@ -64,7 +64,7 @@ public:
     void light_box(float on) { m_box_lit = on; }           /* its lights: 0 as they are .. 1 all of them */
     void look_at(Vec there, double until);                 /* it leans that way */
     void flash(float much) { m_flash = std::max(m_flash, much); }
-    void whirl(float much) { m_whirl += much; }            /* it turns about itself */
+    void whirl(float much) { m_twist += much; }            /* it turns about itself */
     /* Something else hangs from there than that tentacle, so long and so heavy (1: as one of those):
      * what draws it follows its rope. */
     void hang(int rope, float length, float weight = 1) { m_hung[rope] = length, m_weight[rope] = weight, m_bare |= 1u << rope; }
@@ -138,7 +138,7 @@ private:
     Vec m_push;                   /* what its next beats are to make good */
     Vec m_up{0, 1, 0};            /* which way its top is */
     Vec m_wobble, m_wobble_speed; /* its rim behind its top */
-    float m_spin = 0, m_whirl = 0;       /* turned about itself, and how fast besides */
+    float m_spin = 0, m_whirl = 0, m_twist = 0;    /* turned about itself, how fast besides, and what is yet to be added to that */
     Vec m_glance;                 /* what it leans towards */
     double m_glance_until = 0;
     gfx::Point m_look;            /* where the viewer was last */

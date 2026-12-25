@@ -93,8 +93,9 @@ struct Stage {
     void drift_rings();                 /* a step of them, and what they reach */
     void draw_rings() const;
 
-    /* Pictures of the titles that were not on the screen, up out of the dark, until there are so many. */
-    void more_cards(size_t least, float ratio);
+    /* Pictures of the titles that were not on the screen, up out of the dark, until there are so many;
+     * kind: of those alone (Adrift::Title::Kind). */
+    void more_cards(size_t least, float ratio, int kind = -1);
 
     /* A picture thrown up in light: w and h of the stage's, about `middle`; open: 0 none .. 1 all of
      * it. And the light it hangs in, from the top of the console. */

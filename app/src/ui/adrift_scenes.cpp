@@ -279,7 +279,8 @@ class BroodScene : public Scene {
 public:
     void begin(Stage &s) override
     {
-        s.more_cards(kMost, 0.67f);
+        s.more_cards(kMost, 0.67f, Adrift::Title::Show);
+        s.more_cards(5, 0.67f);                /* (a library of films has a brood too) */
         go_round(s);
         s.size = 4.5f;
         comes_up(s);

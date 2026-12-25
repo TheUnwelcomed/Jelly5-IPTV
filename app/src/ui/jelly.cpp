@@ -135,7 +135,7 @@ void Jelly::mood(double now, float dt)
     }
     /* Now and then it turns about itself for no reason, or looks somewhere. */
     if (m_asleep < 0.3f && chance() < dt * (0.03f + 0.07f * m_energy))
-        m_whirl += (chance() < 0.5f ? 1 : -1) * between(1.5f, 5);
+        whirl((chance() < 0.5f ? 1.f : -1.f) * between(1.5f, 5) * (m_bare ? 0.5f : 1.f));      /* (slower with something else hanging from it) */
     if (m_asleep < 0.3f && now > m_glance_until && chance() < dt * 0.14f) {
         m_glance = {between(-1, 1), between(-0.3f, 0.3f), between(-0.6f, 0.8f)};
         m_glance_until = now + between(0.6f, 2);
@@ -153,7 +153,9 @@ void Jelly::beat(float dt)
         m_haste = between(0.78f, 1.28f);
         m_depth = (0.5f + 0.75f * m_effort) * between(0.8f, 1.2f) * (1 - 0.35f * m_asleep);
     }
-    m_whirl *= std::exp(-1.1f * dt);
+    const float more = m_twist * (1 - std::exp(-5 * dt));      /* (nothing in water turns at once) */
+    m_twist -= more;
+    m_whirl = (m_whirl + more) * std::exp(-1.1f * dt);
     m_spin = std::fmod(m_spin + ((0.16f + 0.1f * drift(m_now * 0.2, 71)) * (m_steady != 0 ? 0.f : 1.f) + m_whirl + m_steady) * dt, 2 * kPi);
 }
 

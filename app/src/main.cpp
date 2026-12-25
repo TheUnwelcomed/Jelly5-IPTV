@@ -1426,9 +1426,9 @@ jf::Client *s_boot_client = nullptr;
 
 /* Jelly5-IPTV, JELLY5_SAFESTART_V1: a start writes that it has begun, and once its menus have been
  * up for a few seconds, that it is through. Where the last one only began, it ended before them, and
- * this one asks the server the old way (FFmpeg's client, not keep_http.c): a fault there cannot keep
- * the app from opening twice. (Closed with the PS button that early looks the same: one slower
- * start, no more.) */
+ * this one asks the server the old way (FFmpeg's client, not keep_http.c), and has the app's own look
+ * whatever the theme: a fault in either cannot keep the app from opening twice. (Closed with the PS
+ * button that early looks the same: one slower and plainer start, no more.) */
 constexpr const char *kStarting = "/download0/jelly5/starting";
 constexpr double kStarted = 6.0;
 bool s_starting = false;
@@ -1448,7 +1448,10 @@ void start_begins()
     }
     if (last == '1') {
         keep_http_off();
-        evo_bt("jelly5: the last start did not get to its menus: this one asks the server the old way");
+        ui::theme::Choice plain;
+        plain.day = plain.night = ui::theme::Glass;
+        ui::theme::choose(plain);           /* (what is chosen is still in the settings) */
+        evo_bt("jelly5: the last start did not get to its menus: this one asks the server the old way, and has no theme");
     }
     start_mark('1');
     s_starting = true;
@@ -3063,8 +3066,8 @@ int main()
         evo_agc_vr_set_film_size(k_film_deg[settings::get().local.vr_film_size & 3]);
         evo_agc_vr_set_curved(settings::get().local.vr_curved ? 1 : 0);
     }
-    /* 120 Hz where the display has it: smoother menus, and 24p film without 3:2 judder. */
     ui::theme::choose(ui::theme_choice());   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    /* 120 Hz where the display has it: smoother menus, and 24p film without 3:2 judder. */
     if (settings::get().local.refresh_120 && evo_agc_runtime_supports_120hz())
         evo_agc_runtime_set_120hz(1);
     s_boot_has_account = accounts::last(&s_boot_account);

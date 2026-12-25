@@ -532,6 +532,8 @@ public:
         strips(s, false);
         if (m_title >= 0 && m_light.open > 0)
             thrown(s, s.titles[(size_t)m_title]);
+        else if (m_title >= 0 && !s.titles[(size_t)m_title].backdrop.empty())
+            art::get(s.titles[(size_t)m_title].backdrop, 1920, 1080);        /* (it is on its way from the server by then) */
         gfx::push_opacity(s.here);
         s.jelly.draw_large(s.view, nullptr, 0, &m_name);
         gfx::pop_opacity();
@@ -622,12 +624,6 @@ private:
         Room wide = s.room;
         wide.left = -150, wide.right = 150, wide.low = -30, wide.high = 78;
         s.jelly.live(wide, s.t, s.dt);
-        /* now and then it turns about itself, and its strips fly out */
-        if (s.now > m_whirls) {
-            if (m_whirls > 0 && m_step != Tears && m_step != Goes)
-                s.jelly.whirl((s.chance() < 0.5f ? 1.f : -1.f) * s.between(1.6f, 2.6f));
-            m_whirls = s.now + s.between(12, 20);
-        }
     }
 
     /* A beat of its bell: a light sets off down the strips, and prints a few of the blank ones. */
@@ -637,6 +633,12 @@ private:
         m_wave[m_beats] = 0;
         if (!m_there || s.leaves)
             return;
+        /* now and then it turns about itself with one, and its strips fly out */
+        if (s.now > m_whirls && m_step != Tears && m_step != Goes) {
+            if (m_whirls > 0)
+                s.jelly.whirl((s.chance() < 0.5f ? 1.f : -1.f) * s.between(1.6f, 2.6f));
+            m_whirls = s.now + s.between(12, 20);
+        }
         int blank[kStrips * kTickets], n = 0;
         for (int k = 0; k < kStrips; k++)
             for (int f = 0; f < kTickets; f++)

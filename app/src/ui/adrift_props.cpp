@@ -70,12 +70,12 @@ void Stage::draw_rings() const
 
 /* --- the pictures' own way in --------------------------------------------------------------------- */
 
-void Stage::more_cards(size_t least, float ratio)
+void Stage::more_cards(size_t least, float ratio, int kind)
 {
     std::vector<int> can;
     for (size_t i = 0; i < titles.size(); i++) {
         const std::string &url = ratio > 1 ? titles[i].card : titles[i].poster;
-        const bool there = url.empty() || std::any_of(cards.begin(), cards.end(), [&](const Card &c) { return c.title == (int)i; });
+        const bool there = url.empty() || (kind >= 0 && titles[i].kind != kind) || std::any_of(cards.begin(), cards.end(), [&](const Card &c) { return c.title == (int)i; });
         if (!there)
             can.push_back((int)i);
     }
