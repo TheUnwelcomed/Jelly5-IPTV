@@ -5,6 +5,7 @@
  * Sizes, colours and timings follow concept/style.css.
  */
 #include "ui/home.h"
+#include "ui/theme.h"
 #include "app/seerr_service.h"
 #include "app/i18n.h"
 #include "app/livetv.h"
@@ -500,6 +501,7 @@ void Home::draw_backdrop(float dt)
     gfx::fill_vgradient({0, 486, gfx::W, 356}, alpha(kBg, 0.f), alpha(kBg, 0.85f));
     gfx::fill_vgradient({0, 842, gfx::W, 238}, alpha(kBg, 0.85f), kBg);
     gfx::fill_vgradient({0, 0, gfx::W, 220}, 0x8c000000u, 0x00000000u);
+    theme::over_picture();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
 }
 
 void Home::draw_live_info(const jf::Item &ch, float bottom, float a)
@@ -553,6 +555,8 @@ void Home::draw_info(const jf::Item &it, float bottom, bool hero, float a)
     float title_bottom = meta_y - 46;
     if (episode)
         title_bottom -= 48;
+    if (a > 0.5f)   /* Jelly5-IPTV, JELLY5_THEMES_V1: nobody swims before what there is to read */
+        theme::quiet({kPad - 10, title_bottom - 130, 800, bottom - buttons - title_bottom + 140});
 
     /* Logo (fading in; nothing until then) or the name in large type: also
      * when the logo could not be had. */

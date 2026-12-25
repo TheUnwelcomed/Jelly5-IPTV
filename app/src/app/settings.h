@@ -57,6 +57,14 @@ struct Local {
     bool check_updates = false;  /* opt-in: ask GitHub for a newer release at start */
     int live_remux_mode = 0;     /* Jelly5-IPTV: a channel as the server's HLS, its video copied (remux): 0 off, 1 when it keeps reconnecting, 2 always */
     int live_hold_s = 0;         /* Jelly5-IPTV: how much of a channel is held before it starts (settings::kLiveHoldChoices; live_cushion.h); 0 off */
+    /* Jelly5-IPTV, JELLY5_THEMES_V1: ui/theme.h has what each means (theme::Choice). */
+    int theme_day = 0, theme_night = 1, theme_when = 0, theme_from = 20 * 60, theme_to = 7 * 60;
+    int theme_neon = 0, theme_life = 1, theme_mood = 1;
+    bool theme_dim = true, theme_tube = false, theme_seasons = true, theme_light_bar = true;
+    std::string theme_sign;
+    int idle_minutes = 5;        /* Jelly5-IPTV, JELLY5_ADRIFT_V1: so long without a button, and the page goes adrift; 0 never */
+    int arcade_best = 0;         /* the game in ui/adrift_arcade.cpp: the best score, */
+    bool arcade_best_viewer = false;     /* and whether a viewer has it */
     bool diag_log = true;        /* Jelly5-IPTV, diagnostic builds: the log in /data/evoplayer (Diagnostikk) */
     int late_skip_mode = 1;      /* Jelly5-IPTV, diagnostic builds: the late-picture skip, 0 off, 1 live TV only, 2 every stream */     /* the display at 120 Hz when it can (smoother menus, 24p without judder) */
 };

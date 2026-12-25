@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/search.h"
+#include "ui/theme.h"
+#include "ui/bar_friend.h"
 #include "app/spawn.h"
 #include "app/i18n.h"
 #include "app/seerr_service.h"
@@ -514,6 +516,8 @@ void Search::draw(double now, float dt)
         m_ambient.set(items[0].backdrop_blurhash.empty() ? items[0].primary_blurhash : items[0].backdrop_blurhash, now);
     bool anim = false;
     m_ambient.draw(dt, 0.7f, &anim);
+    theme::quiet({kPad - 20, 240, 640, 760});   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    theme::veil({kPad + 20, 300, 520, 640}, 0.46f, 110);
 
     /* The query line with a blinking caret; a long query shows its end. */
     const float qy = 236;
@@ -585,6 +589,7 @@ void Search::draw(double now, float dt)
             look = {kKbX + ((float)kc + (float)ks / 2) * (kKeyW + kKeyGap), kKbY + ((float)kr + 0.5f) * (kKeyH + kKeyGap)};
         }
         m_jelly.draw_in_button(kIndexers, on, look, now, dt, 1.f - m_sheet.visibility());
+        BarFriend::elsewhere(now);   /* Jelly5-IPTV, JELLY5_THEMES_V1: it is one and the same */
         anim = true;
     }
 

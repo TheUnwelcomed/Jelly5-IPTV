@@ -6,6 +6,7 @@
  * title, meta line, glass buttons and focus drop.
  */
 #include "ui/seerr_detail.h"
+#include "ui/theme.h"
 #include "app/spawn.h"
 #include "app/i18n.h"
 #include "app/seerr_service.h"
@@ -398,6 +399,8 @@ void SeerrDetail::draw(double now, float dt)
         gfx::fill_hgradient({1114, 0, 326, gfx::H}, alpha(kBg, 0.2f), alpha(kBg, 0.f));
         gfx::fill_vgradient({0, 486, gfx::W, 356}, alpha(kBg, 0.f), alpha(kBg, 0.85f));
         gfx::fill_vgradient({0, 842, gfx::W, 238}, alpha(kBg, 0.85f), kBg);
+        theme::quiet({kPad - 10, 300, 940, 460});   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+        theme::over_picture();
     }
 
     /* The text waits for the details (0.6 s at most), then fades in as one. */

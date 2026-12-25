@@ -7,6 +7,7 @@
  * its glass panes with the focus drop over them.
  */
 #include "ui/livetv.h"
+#include "ui/theme.h"
 
 #include "app/i18n.h"
 #include "gfx/art.h"
@@ -600,6 +601,27 @@ void LiveTv::draw_hero(const jf::Item *ch, const Cell *cell, float dt)
     draw_hero_item(p ? p->id : ch ? ch->id : std::string(), p, ch, dt);
 }
 
+/* Jelly5-IPTV, JELLY5_THEMES_V1: a picture whose left side and foot melt into whatever there is
+ * behind it (a theme's page is no one colour to fade it into). */
+static void draw_melting(const gfx::Rect &r, const gfx::Texture *t, float a)
+{
+    static const float u[7] = {0, 0.10f, 0.22f, 0.34f, 0.46f, 0.75f, 1}, v[7] = {0, 0.14f, 0.30f, 0.55f, 0.72f, 0.87f, 1};
+    static const float across[7] = {0, 0.10f, 0.38f, 0.74f, 1, 1, 1}, down[7] = {0.45f, 0.85f, 1, 1, 0.76f, 0.28f, 0};
+    const float ia = (float)std::max(1, gfx::texture_width(t)) / (float)std::max(1, gfx::texture_height(t)), ra = r.w / r.h;
+    const float ku = ia > ra ? ra / ia : 1, kv = ia > ra ? 1 : ia / ra;        /* cropped as gfx::image does */
+    gfx::Placed p[49];
+    uint16_t tri[216];
+    int n = 0;
+    for (int j = 0; j < 7; j++)
+        for (int i = 0; i < 7; i++)
+            p[7 * j + i] = {r.x + r.w * u[i], r.y + r.h * v[j], 0.5f + (u[i] - 0.5f) * ku, 0.5f + (v[j] - 0.5f) * kv, alpha(0xffffffffu, a * across[i] * down[j])};
+    for (int j = 0; j < 6; j++)
+        for (int i = 0; i < 6; i++)
+            for (const int k : {0, 1, 8, 0, 8, 7})
+                tri[n++] = (uint16_t)(7 * j + i + k);
+    gfx::picture(t, p, 49, tri, n);
+}
+
 void LiveTv::draw_hero_item(const std::string &id, const jf::Item *p, const jf::Item *ch, float dt)
 {
     const int64_t t = livetv::now();
@@ -629,7 +651,12 @@ void LiveTv::draw_hero_item(const std::string &id, const jf::Item *p, const jf::
     /* The programme's picture, large on the right, fading into the page. */
     const std::string url = p ? program_art(m_client, *p, 1280) : std::string();
     const gfx::Rect pic{780, 0, gfx::W - 780, (gfx::W - 780) * 9.f / 16.f};
-    if (!url.empty() && !art::failed(url)) {
+    if (!url.empty() && theme::has_world() && !gfx::vr_scene()) {
+        if (const gfx::Texture *tex = art::get(url, 1280, 720))
+            draw_melting(pic, tex, a * 0.9f * art::fade(url));
+        if (art::animating())
+            m_animating = true;
+    } else if (!url.empty() && !art::failed(url)) {
         art::draw(pic, url, p->primary_blurhash, 1280, 720, 0, a * 0.9f, kBg);
         gfx::fill_hgradient({pic.x, 0, 520, pic.h}, kBg, alpha(kBg, 0.f));
         gfx::fill_vgradient({pic.x, pic.h - 300, pic.w, 300}, alpha(kBg, 0.f), kBg);
@@ -1110,6 +1137,9 @@ void LiveTv::draw(double now, float dt)
 
     const gfx::Rect full = gfx::canvas();   /* (PS VR2: past the canvas's edges too) */
     gfx::fill(full, kBg);
+    theme::page();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    theme::quiet({kPad - 10, kRulerY - 30, gfx::W - 2 * kPad + 20, gfx::H - kRulerY + 30});
+    theme::veil({kPad, kRulerY + 10, gfx::W - 2 * kPad, gfx::H - kRulerY}, 0.72f, 90);
     gfx::vr_world();   /* PS VR2: the page floats */
     if (m_filter == Recordings && !has_recordings())
         m_filter = All;   /* (the right to record went, and nothing is recorded) */

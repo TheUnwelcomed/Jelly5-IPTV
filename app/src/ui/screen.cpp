@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/screen.h"
+#include "ui/theme.h"
 #include "app/seerr_service.h"
 #include "app/i18n.h"
 #include "seerr/seerr_client.h"
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <unordered_map>
 
 namespace ui {
@@ -118,7 +120,10 @@ void Drop::draw(float dt, float a, bool *animating, float radius)
     const float grow = 1.f + 6.f * m_pop / std::max(1.f, m_h);
     const float cx = m_ox + m_x + m_w / 2, cy = m_oy + m_y + m_h / 2;
     m_drawn = {cx - w / 2, cy - hh / 2, w, hh};
+    if (a > 0.5f)
+        theme::eye_on(m_drawn);
     glass_panel(m_drawn, radius < 0 ? std::min(w, hh) / 2 : radius * grow, a, false, 1.f);
+    theme::drop(m_drawn, std::max(sx, sy), a);
     /* PS VR2: the drop and what rides on it a little out of the screen, popping
      * out again on each move */
     gfx::vr_lift(m_drawn, radius < 0 ? std::min(w, hh) / 2 : radius * grow, 0.045f, 1.5f,
@@ -142,6 +147,9 @@ void vr_room_glow(const std::string &blurhash, float opacity)
 
 void glass_panel(const gfx::Rect &r, float radius, float a, bool shadow, float lift)
 {
+    if (a <= 0.01f)
+        return;
+    a *= theme::panel(r, radius, a, shadow, lift);   /* Jelly5-IPTV, JELLY5_THEMES_V1: in the theme's way */
     if (a <= 0.01f)
         return;
     if (lift > 0) {
@@ -266,6 +274,8 @@ float draw_pad_hints(float x, float cy, const std::vector<PadHint> &hints, int a
     for (size_t i = 0; i < hints.size(); i++)
         total += pad_hint_width(hints[i].button, hints[i].label, size) + (i ? gap : 0);
     float hx = align == 1 ? x - total / 2 : align == 2 ? x - total : x;
+    if (theme::has_world() && !gfx::vr_scene())     /* Jelly5-IPTV, JELLY5_THEMES_V1: small letters, whatever is behind them */
+        gfx::glow({hx + total / 2, cy}, 0.62f * total + size, 1.5f * size, alpha(kBg, 0.62f * a));
     for (const PadHint &h : hints)
         hx += draw_pad_hint(hx, cy, h.button, h.label, size, a) + gap;
     return total;
@@ -382,13 +392,22 @@ static const gfx::Texture *wordmark()
 
 float draw_brand(float x, float baseline, float size, float opacity, bool glow)
 {
+    float rest = 1;
+    const float sign = theme::brand(x, baseline, size, opacity, &rest);   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    if (rest <= 0.01f)
+        return sign;
+    (void)glow;   /* the wordmark carries its own soft light */
+    return draw_wordmark(x, baseline, size, opacity * rest);
+}
+
+float draw_wordmark(float x, float baseline, float size, float opacity)
+{
     const gfx::Texture *t = wordmark();
     if (!t) {   /* the asset failed: plain type */
         return gfx::text(x, baseline, "Jelly5", {gfx::Bold, size}, alpha(kText, opacity));
     }
     const float h = size, w = h * 880.f / 300.f;
     const gfx::Rect r{x, baseline - h * 231.f / 300.f, w, h};
-    (void)glow;   /* the wordmark carries its own soft light */
     gfx::image(r, t, opacity, 0, false);
     return w;
 }
@@ -409,12 +428,35 @@ std::string landscape_blurhash(const jf::Item &it)
     return it.thumb_blurhash.empty() ? it.backdrop_blurhash : it.thumb_blurhash;
 }
 
+/* The colour a BlurHash is of, all in all: its second to sixth letter. 0: none. */
+static uint32_t blurhash_colour(const std::string &hash)
+{
+    static const char kLetters[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~";
+    if (hash.size() < 6)
+        return 0;
+    uint32_t v = 0;
+    for (int i = 2; i < 6; i++) {
+        const char *at = std::strchr(kLetters, hash[(size_t)i]);
+        if (!at || !*at)
+            return 0;
+        v = v * 83 + (uint32_t)(at - kLetters);
+    }
+    return 0xff000000u | (v & 0xffffffu);
+}
+
 void draw_poster(jf::Client &c, const jf::Item &it, const gfx::Rect &base, float lift, float opacity)
 {
     const float k = 1.f + 0.1f * lift;
     const gfx::Rect r{base.x - base.w * (k - 1) / 2, base.y - base.h * (k - 1) / 2, base.w * k, base.h * k};
     if (lift > 0.01f)
         gfx::shadow(r, 14 * k, 26, 0.3f * lift * opacity, 10 * lift);
+    if (lift > 0.5f) {   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+        theme::eye_on(r);
+        if (uint32_t of = blurhash_colour(poster_blurhash(it)))
+            theme::eye_colour(of);
+    }
+    theme::chosen(r, 14 * k, lift, opacity, true);
+    gfx::push_bright(lift);
     /* PS VR2: every poster floats off the page, the focused one far out */
     gfx::vr_lift(r, 14 * k, 0.05f + 0.17f * lift, 1.5f, gfx::vr_key(it.id), lift > 0.5f, opacity, 72);
     /* Without a BlurHash (Seerr's titles; the server's on Emby): glass, the picture
@@ -436,6 +478,8 @@ void draw_poster(jf::Client &c, const jf::Item &it, const gfx::Rect &base, float
     } else {
         art::draw(r, url, poster_blurhash(it), 480, 720, 14 * k, opacity);
     }
+    gfx::pop_bright();
+    theme::chosen(r, 14 * k, lift, opacity, false);
     /* Where it stands in Seerr (a library item on Seerr's tab too). */
     using RS = seerr::RequestStatus;
     if (it.ext.request == (int)RS::Declined)   /* "Mine forespørsler": the request's own fate */
@@ -612,6 +656,7 @@ void Ambient::draw(float dt, float dim, bool *animating)
             gfx::image(full, t, smoothstep(m_mix.value), 0, true);
     }
     gfx::fill(full, alpha(kBg, dim));
+    theme::page();   /* Jelly5-IPTV, JELLY5_THEMES_V1: what lives there */
     gfx::vr_world();   /* PS VR2: the page floats */
 }
 

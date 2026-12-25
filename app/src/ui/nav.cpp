@@ -8,6 +8,7 @@
 #include "gfx/art.h"
 #include "gfx/gfx.h"
 #include "ui/screen.h"
+#include "ui/theme.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,7 +32,7 @@ void Nav::draw(float a, int active, int focus, float dt, bool *animating)
     const float cy = 66 + slide;
 
     /* Wordmark. */
-    draw_brand(kPad, cy + 12, 34, a);
+    const float brand = draw_brand(kPad, cy + 12, 34, a);
 
     /* The tab pill, centred. */
     const gfx::TextStyle st{gfx::SemiBold, 25};
@@ -97,7 +98,23 @@ void Nav::draw(float a, int active, int focus, float dt, bool *animating)
         art::draw(av, m_avatar, "", 440, 440, 30, a, 0);
         if (art::animating() && animating) *animating = true;
     }
-    gfx::text(gfx::W - kPad - 84, cy + 9, clock, {gfx::SemiBold, 26}, alpha(kText2, a), 2);
+    const float told = gfx::text(gfx::W - kPad - 84, cy + 9, clock, {gfx::SemiBold, 26}, alpha(kText2, a), 2);
+    theme::standby({gfx::W - kPad - 84 - told - 20, cy}, a);
+
+    /* Jelly5-IPTV, JELLY5_THEMES_V1: the two friends live up here, beside the name. */
+    if (theme::has_world()) {
+        gfx::Rect tab{gfx::W - kPad - 60, cy - 30, 60, 60};
+        float tx = px + 7;
+        for (int i = 0; i < n; i++) {
+            if (m_tabs[i] == drop)
+                tab = {tx, cy - 30, widths[i], 60};
+            tx += widths[i] + 6;
+        }
+        tab.y = 66 - 30;        /* (the bar slides; it goes along) */
+        m_friend.draw(tab, focus >= 0, {std::min(kPad + brand + 40, px - 44), 92}, a, slide, theme::now(), dt);
+        if (animating)
+            *animating = true;
+    }
 }
 
 } // namespace ui

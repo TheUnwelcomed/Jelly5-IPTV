@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/profiles.h"
+#include "ui/theme.h"
 #include "app/i18n.h"
 
 #include "gfx/art.h"
@@ -170,6 +171,8 @@ void Profiles::draw(double, float dt)
     m_animating = false;
     gfx::fill(gfx::canvas(), kBg);
     gfx::fill_vgradient({0, 0, gfx::W, gfx::H}, 0x40302048u, 0x00000000u);
+    theme::page(0.4f);   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    theme::quiet({360, 170, 1200, 780});
     gfx::vr_world();   /* PS VR2: the page floats */
     const int ns = (int)m_servers.size();
     const bool pills = ns > 0;

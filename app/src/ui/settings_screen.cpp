@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/settings_screen.h"
+#include "ui/theme.h"
 #include "jelly5_vr.h"
 #include "evo_audio_out.h"
 
@@ -136,6 +137,7 @@ const char *label_of(int row)
                                          T("Seerr-konto"),
                                          T("Bilder rett fra TMDB"),
                                          T("Test tilkoblingen"),
+                                         T("Tema"),
                                          T("Språk"),
                                          T("Bilder på Hjem"),
                                          T("Bildefrekvens"),
@@ -254,6 +256,11 @@ std::string SettingsScreen::value(Row r) const
     case AudioLang: return T(kLangs[index_of(kLangs, s.server.audio_language)].name);
     case SubMode: return T(kModes[index_of(kModes, s.server.subtitle_mode)].name);
     case SubLang: return T(kLangs[index_of(kLangs, s.server.subtitle_language)].name);
+    case Themes: {   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+        const theme::Choice &c = theme::choice();
+        const std::string day = theme::name_of(c.day), night = theme::name_of(c.night);
+        return c.when == theme::AlwaysDay || c.day == c.night ? day : c.when == theme::AlwaysNight ? night : day + "  \xC2\xB7  " + night;
+    }
     case AppLanguage: {   /* each language in its own name */
         if (s.local.language > i18n::Auto)
             return i18n::choice_name(s.local.language);
@@ -574,6 +581,10 @@ Action SettingsScreen::input(uint32_t p)
             a.kind = Action::SwitchUser;
         else if (m_row == SignOut)
             a.kind = Action::SignOut;
+        else if (m_row == Themes) {   /* a page of its own */
+            a.kind = Action::Open;
+            a.item.type = "Themes";
+        }
         else if (m_row == Together) {   /* the groups page */
             a.kind = Action::Open;
             a.item.type = "SyncPlay";
@@ -625,6 +636,7 @@ void SettingsScreen::draw(double, float dt)
         m_row = SeerrOn;      /* turned off under the focus */
     gfx::fill(gfx::canvas(), kBg);
     gfx::fill_vgradient({0, 0, gfx::W, 500}, 0x33302048u, 0x00000000u);
+    theme::page();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
     gfx::vr_world();   /* PS VR2: the page floats */
 
     const float row_h = 84, head_h = 70, left = 360, width = gfx::W - 2 * left;

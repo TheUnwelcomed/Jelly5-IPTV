@@ -45,6 +45,8 @@
 #include "ui/seerr_detail.h"
 #include "ui/settings_screen.h"
 #include "ui/syncplay_screen.h"
+#include "ui/theme.h"
+#include "ui/theme_screen.h"
 #include "ui_image.h"
 #include "ui_assets.h"
 #include "ui_text.h"
@@ -2069,6 +2071,8 @@ void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool
             s_stack.emplace_back(new ui::SeerrDetail(*s_client, a.item));
         else if (target.type == "SyncPlay")
             s_stack.emplace_back(new ui::SyncPlayScreen(s_client->user_name()));
+        else if (target.type == "Themes")   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+            s_stack.emplace_back(new ui::ThemeScreen());
         else if (target.type == "Person")
             s_stack.emplace_back(new ui::Person(*s_client, target));
         else if (target.type == "MusicAlbum" || target.type == "Playlist")
@@ -2240,6 +2244,33 @@ void draw_launch(double t, float a, const std::string &title, const std::string 
 ui::Anim s_splash;                 /* 1 while starting, fades to 0 over the home screen */
 
 /* Returns true when it drew something that will keep changing. */
+/* Jelly5-IPTV, JELLY5_THEMES_V1: the theme goes on, by the console's clock, and the controller's
+ * light with it. true: something in it moves. */
+bool s_light_again = false;             /* the player had the controller's light */
+bool s_only_alive = false;              /* nothing moves but what lives behind the page: 60 times a second is plenty */
+bool tick_theme(double t, float dt)
+{
+    const time_t now = time(nullptr);
+    struct tm at{};
+    localtime_r(&now, &at);
+    ui::theme::server_is(!s_conn_down);
+    const bool alive = ui::theme::tick(t, dt, at.tm_hour * 60 + at.tm_min, at.tm_mon + 1, at.tm_mday);
+    static double last = -10;
+    static uint32_t was = 0;
+    const uint32_t light = ui::theme::light_bar();
+    if (s_light_again)
+        s_light_again = false, was = 0;
+    if (light != was && t - last > 0.1) {
+        last = t;
+        was = light;
+        if (light)
+            nuvio_input_set_lightbar(light);
+        else
+            nuvio_input_reset_lightbar();
+    }
+    return alive;
+}
+
 bool draw_frame(double t, float dt)
 {
     Phase phase;
@@ -2347,6 +2378,7 @@ bool draw_frame(double t, float dt)
     if (more_latest)
         load_more_latest(s_session, latest_library, latest_type, latest_start);
     art::tick();
+    const bool alive = tick_theme(t, dt);
     gfx::begin_frame();
     /* PS VR2: the menus are a room, not a picture on a screen: everything
      * this frame draws goes into it as objects (the canvas stays clear). */
@@ -2491,12 +2523,15 @@ bool draw_frame(double t, float dt)
         animating = true;   /* a focused title is gliding to show its end */
     if (vr_room)
         gfx::vr_scene_end();
+    else
+        ui::theme::over_all();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
     gfx::end_frame();
     startup_mark("first frame");
     /* The first screen complete: home up, the splash gone, no picture still on its way. */
     if (phase == Phase::Home && s_splash.value <= 0.f && !art::animating())
         startup_mark("home complete");
-    return animating;
+    s_only_alive = alive && !animating;
+    return animating || alive;
 }
 
 /* The server out of reach: s_client's requests get no answer at all (unreachable_streak).
@@ -2739,6 +2774,7 @@ bool start_film()
     nuvio_input_close();
     nuvio_player_set_headless(0);
     std::string error;
+    s_light_again = true;
     const bool ok = w.queue.size() > 1 ? jelly5_play_queue(*s_client, w.queue, w.start, &error)
                                        : jelly5_play(*s_client, w.item, &error, w.shuffle);
     if (!ok)
@@ -2873,6 +2909,7 @@ int main()
         evo_agc_vr_set_curved(settings::get().local.vr_curved ? 1 : 0);
     }
     /* 120 Hz where the display has it: smoother menus, and 24p film without 3:2 judder. */
+    ui::theme::choose(ui::theme_choice());   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
     if (settings::get().local.refresh_120 && evo_agc_runtime_supports_120hz())
         evo_agc_runtime_set_120hz(1);
     s_boot_has_account = accounts::last(&s_boot_account);
@@ -3117,6 +3154,8 @@ int main()
         }
         if (s_saver.on())
             usleep(25000);   /* the screensaver drifts slowly: ~30 frames a second is plenty */
+        else if (s_only_alive && settings::get().local.refresh_120)
+            usleep(5000);    /* (at 120 Hz: every second refresh) */
         /* Once a minute, what the app holds (idle too): anything that only grows
          * shows here over a long session. Development builds only. */
 #ifdef JELLY5_LOG_HOST

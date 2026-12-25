@@ -16,6 +16,7 @@
 #include "gfx/art.h"
 #include "nuvio_input.h"
 #include "ui/item_menu.h"
+#include "ui/theme.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -1168,6 +1169,8 @@ void Detail::draw(double now, float dt)
         gfx::fill_vgradient({0, 486, gfx::W, 356}, alpha(kBg, 0.f), alpha(kBg, 0.85f));
         gfx::fill_vgradient({0, 842, gfx::W, 238}, alpha(kBg, 0.85f), kBg);
         gfx::fill(full, alpha(kBg, std::min(0.55f, m_page.value / 700.f)));
+        theme::quiet({kPad - 10, 300 - m_page.value, 940, 460});   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+        theme::over_picture();
     }
 
     /* The text waits for the details (and the logo) so nothing is swapped in

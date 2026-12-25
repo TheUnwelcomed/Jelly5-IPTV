@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/library.h"
+#include "ui/theme.h"
 #include "app/i18n.h"
 #include "app/spawn.h"
 
@@ -740,6 +741,7 @@ void Library::draw(double now, float dt)
     else if (!items.empty())
         m_ambient.set(items[0].backdrop_blurhash.empty() ? items[0].primary_blurhash : items[0].backdrop_blurhash, now);
     m_ambient.draw(dt, 0.62f, &m_animating);
+    theme::quiet({kPad - 10, 130, 760, 110});   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
 
     /* Grid scroll. */
     const int row = m_in_pills ? 0 : m_index / kCols;

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/album.h"
+#include "ui/theme.h"
 #include "app/i18n.h"
 #include "app/spawn.h"
 
@@ -179,6 +180,7 @@ void Album::draw(double now, float dt)
     if (const gfx::Texture *bh = art::blurhash(m_album.primary_blurhash))
         gfx::image(gfx::canvas(), bh, 0.5f, 0, true);
     gfx::fill_hgradient(gfx::canvas(), 0x9907070au, 0xe607070au);
+    theme::over_picture(0.8f);   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
     gfx::vr_world();   /* PS VR2: the page floats */
 
     const gfx::Rect cr{kPad, kTop, kCover, kCover};

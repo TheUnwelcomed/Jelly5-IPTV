@@ -199,6 +199,8 @@ const gfx::Texture *launch_backdrop();
 /* The brand: the mark (a rounded gradient square with a white J) and the
  * "Jelly5" wordmark, with its left edge at x and the text on baseline.
  * size is the wordmark's font size. Returns the total width. */
+/* Jelly5's wordmark itself, whatever the theme. */
+float draw_wordmark(float x, float baseline, float size, float opacity);
 float draw_brand(float x, float baseline, float size, float opacity = 1.f, bool glow = false);
 
 /* Apple TV's living backdrop: t covering full, slowly zooming in (6 % over 30 s

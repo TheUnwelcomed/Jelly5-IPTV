@@ -162,6 +162,31 @@ void load_local()
         s_all.local.vr_softness = std::clamp(jf::to_int<int>(cJSON_GetNumberValue(v)), 0, 2);
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "homePosters"))
         s_all.local.home_posters = cJSON_IsTrue(v);
+    if (const cJSON *t = cJSON_GetObjectItemCaseSensitive(j, "theme")) {   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+        Local &l = s_all.local;
+        const auto number = [&](const char *key, int least, int most, int *to) {
+            const cJSON *v = cJSON_GetObjectItemCaseSensitive(t, key);
+            if (cJSON_IsNumber(v) && v->valuedouble >= least && v->valuedouble <= most)
+                *to = jf::to_int<int>(v->valuedouble);
+        };
+        const auto yes = [&](const char *key, bool *to) {
+            const cJSON *v = cJSON_GetObjectItemCaseSensitive(t, key);
+            if (cJSON_IsBool(v))
+                *to = cJSON_IsTrue(v);
+        };
+        number("day", 0, 5, &l.theme_day), number("night", 0, 5, &l.theme_night), number("when", 0, 2, &l.theme_when);
+        number("from", 0, 1439, &l.theme_from), number("to", 0, 1439, &l.theme_to);
+        number("neon", 0, 6, &l.theme_neon), number("life", 0, 2, &l.theme_life), number("mood", 0, 2, &l.theme_mood);
+        yes("dim", &l.theme_dim), yes("tube", &l.theme_tube), yes("seasons", &l.theme_seasons), yes("lightBar", &l.theme_light_bar);
+        const cJSON *sign = cJSON_GetObjectItemCaseSensitive(t, "sign");
+        if (cJSON_IsString(sign))
+            l.theme_sign = std::string(sign->valuestring).substr(0, 64);
+    }
+    if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "idleMinutes"))   /* Jelly5-IPTV */
+        s_all.local.idle_minutes = std::clamp(jf::to_int<int>(cJSON_GetNumberValue(v)), 0, 120);
+    if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "arcadeBest"))
+        s_all.local.arcade_best = std::clamp(jf::to_int<int>(cJSON_GetNumberValue(v)), 0, 999999);
+    s_all.local.arcade_best_viewer = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "arcadeBestViewer"));
     if (const cJSON *st = cJSON_GetObjectItemCaseSensitive(j, "subtitles")) {
         Local &l = s_all.local;
         const cJSON *v;
@@ -239,6 +264,24 @@ void set_local(const Local &l)
     }
     cJSON_AddNumberToObject(j, "liveRemux", l.live_remux_mode);   /* Jelly5-IPTV */
     cJSON_AddNumberToObject(j, "liveHoldSeconds", l.live_hold_s);   /* Jelly5-IPTV */
+    cJSON *t = cJSON_CreateObject();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    cJSON_AddNumberToObject(t, "day", l.theme_day);
+    cJSON_AddNumberToObject(t, "night", l.theme_night);
+    cJSON_AddNumberToObject(t, "when", l.theme_when);
+    cJSON_AddNumberToObject(t, "from", l.theme_from);
+    cJSON_AddNumberToObject(t, "to", l.theme_to);
+    cJSON_AddNumberToObject(t, "neon", l.theme_neon);
+    cJSON_AddNumberToObject(t, "life", l.theme_life);
+    cJSON_AddNumberToObject(t, "mood", l.theme_mood);
+    cJSON_AddBoolToObject(t, "dim", l.theme_dim);
+    cJSON_AddBoolToObject(t, "tube", l.theme_tube);
+    cJSON_AddBoolToObject(t, "seasons", l.theme_seasons);
+    cJSON_AddBoolToObject(t, "lightBar", l.theme_light_bar);
+    cJSON_AddStringToObject(t, "sign", l.theme_sign.c_str());
+    cJSON_AddItemToObject(j, "theme", t);
+    cJSON_AddNumberToObject(j, "idleMinutes", l.idle_minutes);   /* Jelly5-IPTV */
+    cJSON_AddNumberToObject(j, "arcadeBest", l.arcade_best);
+    cJSON_AddBoolToObject(j, "arcadeBestViewer", l.arcade_best_viewer);
     cJSON_AddBoolToObject(j, "diagLog", l.diag_log);   /* Jelly5-IPTV */
     cJSON_AddNumberToObject(j, "lateSkipMode", l.late_skip_mode);
     cJSON *st = cJSON_CreateObject();

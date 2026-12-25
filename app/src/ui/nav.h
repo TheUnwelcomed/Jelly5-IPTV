@@ -8,6 +8,7 @@
 #pragma once
 
 #include "ui/anim.h"
+#include "ui/bar_friend.h"
 #include "ui/screen.h"
 
 #include <string>
@@ -40,6 +41,7 @@ private:
     std::vector<int> m_tabs{Home, Movies, Shows, Search};
     Anim m_focus_x, m_focus_w;          /* the drop's target tab (only .target is used) */
     Drop m_drop;                        /* the focus, a liquid glass drop */
+    BarFriend m_friend;                 /* Jelly5-IPTV, JELLY5_THEMES_V1 */
 };
 
 const char *tab_label(int tab);

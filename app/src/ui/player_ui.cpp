@@ -20,6 +20,8 @@
 #include "nuvio_subs.h"
 #include "ui/screen.h"
 #include "ui/livetv.h"
+#include "ui/small_console.h"
+#include "ui/theme.h"
 #include "jelly5_vr.h"
 #include "app/settings.h"
 #include "evo_agc_runtime.h"
@@ -1446,7 +1448,10 @@ void PlayerUi::draw_loading(const NuvioStatus &st)
     /* Only the picture: no logo flashing up in the moment before playback. If the
      * stream is slow to open (over 2 s), quiet dots say it is still coming. */
     const float t = (float)(st.now - m_load_since);
-    if (t > 2.f && st.error.empty()) {
+    if (!room && !m_live && st.error.empty() && theme::has_world()) {   /* Jelly5-IPTV, JELLY5_THEMES_V1: into the console with it */
+        draw_film_in(art::get(m_req->backdrop, 1920, 1080), {W / 2, H - 96}, 3.9f, t, st.now, 1);
+        m_dirty = true;
+    } else if (t > 2.f && st.error.empty()) {
         const float da = std::min(1.f, (t - 2.f) / 0.5f);
         for (int i = 0; i < 3; i++) {
             const float pulse = 0.3f + 0.7f * (0.5f + 0.5f * std::sin(t * 5.f - i * 0.9f));

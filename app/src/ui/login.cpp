@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/login.h"
+#include "ui/theme.h"
 
 #include "qrcodegen.h"
 #include "app/i18n.h"
@@ -596,6 +597,9 @@ void Login::draw(double now, float dt)
 
     gfx::fill(gfx::canvas(), kBg);
     gfx::fill_vgradient({0, 0, gfx::W, gfx::H}, 0x40302048u, 0x00000000u);
+    theme::page(0.4f);   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    theme::quiet({kPad, 180, 960, 560});
+    theme::veil({kPad + 40, 200, 1000, 130}, 0.45f, 100);
     gfx::vr_world();   /* PS VR2: the page floats */
     s_drop = &m_drop;
     s_focused = false;
