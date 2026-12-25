@@ -95,3 +95,21 @@ ui_asset ui_asset_img_wordmark(void)
     ui_asset a = {nuvio_blob_img_wordmark, (size_t)(nuvio_blob_img_wordmark_end - nuvio_blob_img_wordmark) - 1};
     return a;
 }
+
+/* Jelly5-IPTV, JELLY5_CINEMA_V1: painted by assets/cinema/source */
+__asm__(".section .rodata\n.balign 16\n.global nuvio_blob_cinema_day\nnuvio_blob_cinema_day:\n.incbin \"assets/cinema/day.jpg\"\n.byte 0\n.global nuvio_blob_cinema_day_end\nnuvio_blob_cinema_day_end:\n.previous\n");
+__asm__(".section .rodata\n.balign 16\n.global nuvio_blob_cinema_sun\nnuvio_blob_cinema_sun:\n.incbin \"assets/cinema/sun.jpg\"\n.byte 0\n.global nuvio_blob_cinema_sun_end\nnuvio_blob_cinema_sun_end:\n.previous\n");
+__asm__(".section .rodata\n.balign 16\n.global nuvio_blob_cinema_screen\nnuvio_blob_cinema_screen:\n.incbin \"assets/cinema/screen.jpg\"\n.byte 0\n.global nuvio_blob_cinema_screen_end\nnuvio_blob_cinema_screen_end:\n.previous\n");
+__asm__(".section .rodata\n.balign 16\n.global nuvio_blob_cinema_lamps\nnuvio_blob_cinema_lamps:\n.incbin \"assets/cinema/lamps.jpg\"\n.byte 0\n.global nuvio_blob_cinema_lamps_end\nnuvio_blob_cinema_lamps_end:\n.previous\n");
+__asm__(".section .rodata\n.balign 16\n.global nuvio_blob_cinema_glows\nnuvio_blob_cinema_glows:\n.incbin \"assets/cinema/glows.jpg\"\n.byte 0\n.global nuvio_blob_cinema_glows_end\nnuvio_blob_cinema_glows_end:\n.previous\n");
+__asm__(".section .rodata\n.balign 16\n.global nuvio_blob_cinema_row\nnuvio_blob_cinema_row:\n.incbin \"assets/cinema/row.jpg\"\n.byte 0\n.global nuvio_blob_cinema_row_end\nnuvio_blob_cinema_row_end:\n.previous\n");
+extern const uint8_t nuvio_blob_cinema_day[], nuvio_blob_cinema_day_end[], nuvio_blob_cinema_sun[], nuvio_blob_cinema_sun_end[], nuvio_blob_cinema_screen[], nuvio_blob_cinema_screen_end[], nuvio_blob_cinema_lamps[], nuvio_blob_cinema_lamps_end[], nuvio_blob_cinema_glows[], nuvio_blob_cinema_glows_end[], nuvio_blob_cinema_row[], nuvio_blob_cinema_row_end[];
+ui_asset ui_asset_cinema(int which)
+{
+    static const uint8_t *const from[6] = {nuvio_blob_cinema_day, nuvio_blob_cinema_sun, nuvio_blob_cinema_screen, nuvio_blob_cinema_lamps, nuvio_blob_cinema_glows, nuvio_blob_cinema_row};
+    static const uint8_t *const to[6] = {nuvio_blob_cinema_day_end, nuvio_blob_cinema_sun_end, nuvio_blob_cinema_screen_end, nuvio_blob_cinema_lamps_end, nuvio_blob_cinema_glows_end, nuvio_blob_cinema_row_end};
+    ui_asset a = {0, 0};
+    if (which >= 0 && which < 6)
+        a.data = from[which], a.size = (size_t)(to[which] - from[which]) - 1;
+    return a;
+}

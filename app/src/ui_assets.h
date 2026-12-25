@@ -29,6 +29,9 @@ ui_asset ui_asset_font_naskh_bold(void);
 ui_asset ui_asset_font_noto_emoji(void);
 ui_asset ui_asset_font_noto_symbols(void);
 ui_asset ui_asset_img_wordmark(void);
+/* Jelly5-IPTV, JELLY5_CINEMA_V1: the cinema of Atlantis by its lights (ui/cinema.h), and where its
+ * front row is. */
+ui_asset ui_asset_cinema(int which);
 
 #ifdef __cplusplus
 }
