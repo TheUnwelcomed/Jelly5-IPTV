@@ -7,13 +7,21 @@
  */
 #pragma once
 
+#include "gfx/art.h"
 #include "gfx/gfx.h"
 #include "gfx/gfx_tone.h"
 #include "gfx/gfx_vector.h"
+#include "app/i18n.h"
+#include "ui/screen.h"
+#include "ui_assets.h"
+#include "ui_canvas.h"
+#include "ui_image.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <vector>
 
 static int s_failed;
@@ -115,6 +123,31 @@ void set_tones(const Tone &a, const Tone &b, float t)
     s_from = a, s_to = b, s_t = t;
 }
 
+struct Texture {
+    int w, h;
+};
+static long s_textures;                 /* those there are */
+int texture_width(const Texture *t) { return t ? t->w : 0; }
+int texture_height(const Texture *t) { return t ? t->h : 0; }
+Texture *texture_from_image(const ui_image *i)
+{
+    CHECK(i && i->px && i->w > 0 && i->h > 0);
+    s_textures++;
+    return new Texture{i->w, i->h};
+}
+void texture_release(Texture *t)
+{
+    s_textures -= t != nullptr;
+    delete t;
+}
+float text_width(const std::string &s, const TextStyle &st) { return 0.55f * st.size * (float)s.size(); }
+float text(float x, float y, const std::string &s, const TextStyle &st, uint32_t, int)
+{
+    CHECK(fine(x, y) && st.size > 0);
+    s_draws++;
+    return text_width(s, st);
+}
+
 /* What Drawing keeps is made of the same meshes (gfx_agc.cpp): counted here, not kept. */
 void Drawing::clear() { m_v.clear(), m_i.clear(), m_scale = 0; }
 bool Drawing::good() const { return m_scale == scale(); }
@@ -144,3 +177,59 @@ void Drawing::draw(float dx, float dy, float a) const
     s_draws += !empty(), s_points += (long)m_v.size();
 }
 } // namespace gfx
+
+/* --- what the screens have in common (ui/screen.cpp), as far as it is asked for here ----------------- */
+
+const char *T(const char *nb) { return nb; }
+
+namespace ui {
+uint32_t alpha(uint32_t c, float a)
+{
+    CHECK(std::isfinite(a));
+    a = std::max(0.f, std::min(1.f, a));
+    return ((uint32_t)(((c >> 24) & 0xff) * a + 0.5f) << 24) | (c & 0xffffff);
+}
+const gfx::Texture *launch_backdrop() { return nullptr; }
+float draw_wordmark(float, float, float size, float) { return 3 * size; }
+} // namespace ui
+
+/* --- pictures: they are there, or not; the last letter of their address says of what shape ----------- */
+
+static bool s_pictures = true;
+namespace art {
+const gfx::Texture *get(const std::string &url, int w, int h)
+{
+    static const gfx::Texture wide{640, 360}, tall{480, 720}, odd{300, 90}, none{0, 0};
+    CHECK(w > 0 && h > 0);
+    if (!s_pictures || url.empty() || url.back() == 'x')
+        return nullptr;
+    return url.back() == 'p' ? &tall : url.back() == 'l' ? &odd : url.back() == '0' ? &none : &wide;
+}
+} // namespace art
+
+/* The cinema's own (ui/cinema.h): one of them after the other, and the front row's shape at the end. */
+extern "C" {
+ui_asset ui_asset_cinema(int which)
+{
+    static const uint8_t k[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    CHECK(which >= 0 && which <= 5);
+    return {&k[which], 1};
+}
+int ui_image_decode(const uint8_t *data, size_t size, int max_w, int max_h, ui_image *out)
+{
+    CHECK(data && size == 1 && max_w > 0 && max_h > 0 && out);
+    if (!s_pictures)
+        return -1;
+    *out = ui_image();
+    out->w = 96, out->h = 54;
+    out->px = (uint32_t *)std::malloc(96 * 54 * 4);
+    for (int i = 0; i < 96 * 54; i++)
+        out->px[i] = 0xff000000u | (i / 96 > 44 ? 0xc8c8c8u : 0u) | (uint32_t)*data;
+    return 0;
+}
+void ui_image_free(ui_image *i)
+{
+    std::free(i->px);
+    *i = ui_image();
+}
+}

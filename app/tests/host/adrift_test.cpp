@@ -7,48 +7,30 @@
  * within the renderer's limits, what they offer is there, a button that is not theirs ends them, and
  * nothing that is pushed is left. And the game: it can be played, and it ends.
  *
+ * JELLY5_EVENING_V1 and JELLY5_WAITING_V1: each part of an evening in each of the themes, and one scene
+ * going over into the next for a good while; and what is seen while a channel or a film is on its way,
+ * which is gone soon after there is a picture.
+ *
  * A part of that, or with LONG=1 all of it; with an argument a little, for the sanitizers.
  */
 #include "drawn.h"
 
-#include "app/i18n.h"
+#include "app/livetv.h"
 #include "app/settings.h"
 #include "nuvio_input.h"
 #include "ui/adrift.h"
 #include "ui/adrift_game.h"
-#include "ui/screen.h"
+#include "ui/adrift_stage.h"
+#include "ui/friends.h"
+#include "ui/friends_screen.h"
 #include "ui/theme.h"
+#include "ui/waiting.h"
 
 #include <cstdlib>
+#include <cstring>
+#include <memory>
 #include <string>
-
-const char *T(const char *nb) { return nb; }
-
-namespace gfx {
-struct Texture {
-    int w, h;
-};
-int texture_width(const Texture *t) { return t ? t->w : 0; }
-int texture_height(const Texture *t) { return t ? t->h : 0; }
-float text(float x, float y, const std::string &s, const TextStyle &, uint32_t, int)
-{
-    CHECK(fine(x, y));
-    s_draws++;
-    return 10 * (float)s.size();
-}
-} // namespace gfx
-
-static bool s_pictures = true;
-namespace art {
-const gfx::Texture *get(const std::string &url, int w, int h)
-{
-    static const gfx::Texture wide{640, 360}, tall{480, 720}, odd{300, 90}, none{0, 0};
-    CHECK(w > 0 && h > 0);
-    if (!s_pictures || url.empty() || url.back() == 'x')
-        return nullptr;
-    return url.back() == 'p' ? &tall : url.back() == 'l' ? &odd : url.back() == '0' ? &none : &wide;
-}
-} // namespace art
+#include <unistd.h>
 
 static settings::All s_kept;
 static int s_written;
@@ -58,17 +40,17 @@ void set_local(const Local &l) { s_kept.local = l, s_written++; }
 } // namespace settings
 
 namespace ui {
-uint32_t alpha(uint32_t c, float a)   /* as screen.cpp's */
+std::string what_it_does(const Brood &all, const Brood::One &o)
 {
-    a = std::max(0.f, std::min(1.f, a));
-    return ((uint32_t)(((c >> 24) & 0xff) * a + 0.5f) << 24) | (c & 0xffffff);
+    CHECK(!all.all().empty() && o.size > 0);
+    return "Somewhere";
 }
-namespace theme {
-static int s_own;                     /* a scene has set its own colours, and not given the theme's back yet */
-gfx::Tone life_tone() { return s_own++, gfx::Tone(); }
-void tones_back() { s_own = 0; }
-float dimmed() { return 0.5f; }
-} // namespace theme
+bool draw_logo_fit(const std::string &url, const gfx::Rect &r, float)
+{
+    CHECK(fine(r.x, r.y) && r.w > 0 && r.h > 0);
+    return art::get(url, 400, 200) != nullptr;
+}
+void glass_panel(const gfx::Rect &r, float radius, float, bool, float) { gfx::fill(r, 0, radius); }
 float draw_pad_hints(float x, float y, const std::vector<PadHint> &hints, int, float, float)
 {
     CHECK(fine(x, y) && !hints.empty());
@@ -78,14 +60,69 @@ float draw_pad_hints(float x, float y, const std::vector<PadHint> &hints, int, f
 
 using ui::Adrift;
 
+/* a guide with three channels: the first with a picture of what is on, the last one with nothing at all */
+namespace livetv {
+static GuideRef s_guide = [] {
+    auto g = std::make_shared<Guide>();
+    for (const char *id : {"one", "two", "three"}) {
+        jf::Item c;
+        c.id = id, c.name = std::string("Channel ") + id, c.channel_number = *id == 't' ? "" : "4.1";
+        g->channels.push_back(c);
+    }
+    return GuideRef(g);
+}();
+const jf::Item *Guide::channel(const std::string &id) const
+{
+    for (const jf::Item &c : channels)
+        if (c.id == id)
+            return &c;
+    return nullptr;
+}
+const jf::Item *Guide::on_at(const std::string &id, int64_t) const
+{
+    static const jf::Item film = [] {
+        jf::Item p;
+        p.id = "film", p.name = "A film";
+        return p;
+    }();
+    return id == "one" ? &film : nullptr;
+}
+int64_t now() { return 1000; }
+GuideRef guide() { return s_guide; }
+std::string logo_url(const jf::Item &c, int) { return c.id == "three" ? "" : c.id + "l"; }
+std::string picture_url(const jf::Item &p, int) { return p.id + "w"; }
+} // namespace livetv
+
+static double s_now = 1000;
+namespace art {
+double now() { return s_now; }
+void tick() {}
+bool failed(const std::string &url) { return url.empty() || !s_pictures; }
+float fade(const std::string &url, float) { return failed(url) ? 0.f : 1.f; }
+} // namespace art
+namespace gfx {
+void image_uv(const Rect &r, const Texture *t, float u0, float v0, float u1, float v1, float, float radius)
+{
+    CHECK(t && std::isfinite(u0 + v0 + u1 + v1));
+    fill(r, 0, radius);
+}
+static long s_frames;
+void begin_frame() { s_frames++, s_now += 1 / 60.; }
+void end_frame() {}
+} // namespace gfx
+
 static uint32_t s_seed = 1;
 static float any()
 {
     s_seed = s_seed * 1103515245u + 12345u;
     return (float)((s_seed >> 8) & 0xffff) / 65536.f;
 }
-static double s_now = 1000;
 static double s_share = 1;
+
+static bool same(const gfx::Tone &a, const gfx::Tone &b)
+{
+    return a.plain == b.plain && a.dark == b.dark && a.light == b.light && a.accent == b.accent && a.life == b.life && a.bad == b.bad && a.warm == b.warm && a.good == b.good && a.picture == b.picture && a.wide == b.wide && a.corner == b.corner;
+}
 
 static std::vector<art::Shown> screen(int n)
 {
@@ -141,10 +178,13 @@ static void scene(int kind, double seconds, bool stutters, int pictures, int tit
             else
                 a.plays({}, 0, 0, false);
         }
+        ui::theme::all_clear(!a.over_screen(s_now));
+        ui::theme::tick(s_now, dt, 22 * 60, 3, 5);
+        const gfx::Tone was = gfx::s_to;
         a.draw(s_now, dt);
         for (int i = 0; i < 8; i++)
             CHECK(s_pushed[i] == 0);
-        CHECK(a.on() && ui::theme::s_own == 0);
+        CHECK(a.on() && same(was, gfx::s_to));       /* (a scene has its own colours, and gives the theme's back) */
         if (const Adrift::Title *t = a.offers()) {
             const int i = std::atoi(t->id.c_str());
             CHECK(i >= 0 && i < (int)all.size() && t->name == all[(size_t)i].name);
@@ -166,6 +206,97 @@ static void scene(int kind, double seconds, bool stutters, int pictures, int tit
     }
     CHECK(!a.on());
     a.draw(s_now, 1 / 60.f);
+    for (int i = 0; i < 8; i++)
+        CHECK(s_pushed[i] == 0);
+}
+
+/* An evening of their own: one part of it, or all of it and what comes after. (Thirty frames a second:
+ * it is long enough as it is.) */
+static void evening(int kind, int which, double seconds, bool stutters)
+{
+    ui::theme::Choice c;
+    c.when = ui::theme::AlwaysNight, c.night = kind, c.life = 2;
+    ui::theme::choose(c);
+    for (int f = 0; f < 240; f++)
+        s_now += 1 / 60., ui::theme::tick(s_now, 1 / 60.f, 22 * 60, 3, 5);
+    ui::adrift::evening_only = which;
+    Adrift a;
+    a.start(Adrift::Evening, screen(9), library(which < 0 ? 30 : 0), s_now);
+    const double until = s_now + seconds;
+    long f = 0;
+    while (s_now < until) {
+        const float dt = !stutters ? 1 / 30.f : any() < 0.05f ? 0.05f + any() * 0.6f : any() < 0.02f ? 0.f : 1 / 30.f;
+        s_now += dt;
+        ui::theme::all_clear(!a.over_screen(s_now));
+        ui::theme::tick(s_now, dt, 22 * 60, 3, 5);
+        if (any() < 0.002f)
+            ui::theme::feed({1920 * any(), 1080 * any()});
+        const gfx::Tone was = gfx::s_to;
+        a.draw(s_now, dt);
+        for (int i = 0; i < 8; i++)
+            CHECK(s_pushed[i] == 0);
+        CHECK(a.on() && same(was, gfx::s_to));
+        CHECK(ui::adrift::listens_to == 0 || which < 0 || which == 1);
+        f++;
+    }
+    a.stop(s_now, any() < 0.5f);
+    for (int k = 0; k < 40; k++) {
+        s_now += 1 / 60.;
+        ui::theme::tick(s_now, 1 / 60.f, 22 * 60, 3, 5);
+        a.draw(s_now, 1 / 60.f);
+    }
+    CHECK(!a.on() && ui::adrift::listens_to == 0);
+    ui::adrift::evening_only = -1;
+}
+
+/* A channel, and a film, and another one before that has come; with a picture soon, late, or never. */
+static void waits(int kind)
+{
+    namespace waiting = ui::waiting;
+    ui::theme::Choice c;
+    c.when = ui::theme::AlwaysNight, c.night = kind, c.life = 1;
+    ui::theme::choose(c);
+    const auto tick = [] { s_now += 1 / 60., ui::theme::tick(s_now, 1 / 60.f, 22 * 60, 3, 5); };
+    for (int f = 0; f < 240; f++)
+        tick();
+    CHECK(!waiting::on());
+    waiting::draw(false);
+    for (const char *id : {"one", "two", "three", "gone", "a film", "one"})
+        for (const double came : {0.0, 0.4, 7.0}) {
+            waiting::What w = waiting::channel(id, "Somewhere");
+            if (std::strchr(id, ' '))
+                w = {id, "", "", "backdrop w", "", came > 1 ? "" : "logo l", false};
+            else
+                CHECK(w.live && w.id == id && !w.name.empty());
+            waiting::begin(w);
+            const double from = s_now;
+            double gone = 0;
+            while (waiting::on() && s_now - from < 20) {
+                s_now += any() < 0.03f ? 0.4 * any() : 1 / 60.;
+                const bool come = s_now - from >= came;
+                if (!come && any() < 0.02f)
+                    waiting::begin(w);          /* (the same one again: it goes on) */
+                gone = come && gone <= 0 ? s_now : gone;
+                waiting::draw(come);
+                for (int i = 0; i < 8; i++)
+                    CHECK(s_pushed[i] == 0);
+            }
+            CHECK(!waiting::on() && gone > 0 && s_now - gone < 3.2);       /* it does not stay before the picture */
+        }
+    for (int f = 0; f < 400; f++) {
+        s_now += 1 / 60.;
+        waiting::draw_pause(s_now, 1 / 60.f, any());
+    }
+    /* what takes a moment is done meanwhile, and frames go on */
+    int done = 0;
+    waiting::meanwhile([&] { done++; });
+    CHECK(done == 1);
+    waiting::begin(waiting::channel("one", ""));
+    const long frames = gfx::s_frames;
+    waiting::meanwhile([&] { usleep(60 * 1000), done++; });
+    CHECK(done == 2 && gfx::s_frames > frames + 1 && waiting::on());
+    waiting::end();
+    CHECK(!waiting::on());
     for (int i = 0; i < 8; i++)
         CHECK(s_pushed[i] == 0);
 }
@@ -215,7 +346,7 @@ static void game()
 
 int main(int argc, char **)
 {
-    static const char *const kNames[Adrift::kKinds] = {"Home", "Movies", "Shows", "Music", "Live TV", "Search", "Settings"};
+    static const char *const kNames[Adrift::kKinds] = {"Home", "Movies", "Shows", "Music", "Live TV", "Search", "Settings", "Evening"};
     s_share = argc > 1 ? 0.08 : std::getenv("LONG") ? 1 : 0.5;
     game();
     for (int kind = 0; kind < Adrift::kKinds; kind++) {
@@ -230,6 +361,21 @@ int main(int argc, char **)
         std::printf("%-9s %5.1f min: %.0f draws and %.0f points a second\n", kNames[kind], (s_now - from) / 60, (double)s_draws / (s_now - from), (double)s_points / (s_now - from));
     }
     CHECK(s_share < 1 || (s_written > 0 && s_kept.local.arcade_best > 0));
+    s_pictures = true;
+    ui::friends::begin("", 1700000000, 7);
+    static const char *const kParts[8] = {"rest", "follow", "shapes", "lanterns", "race", "aurora", "passage", "storm"};
+    for (int which = -1; which < 8; which++) {
+        s_draws = s_points = 0;
+        const double from = s_now;
+        for (int kind = 0; kind < ui::theme::Kinds; kind++)
+            if (s_share > 0.1 || (kind + which + 1) % 3 == 1)
+                evening(kind, which, (which < 0 ? 640 : 60) * (s_share < 0.1 ? 0.06 : s_share < 1 ? 0.25 : 2), kind % 2);
+        std::printf("%-9s %5.1f min: %.0f draws and %.0f points a second\n", which < 0 ? "all of it" : kParts[which], (s_now - from) / 60, (double)s_draws / (s_now - from), (double)s_points / (s_now - from));
+    }
+    for (int kind = 0; kind < ui::theme::Kinds; kind++)
+        for (const bool there : {true, false})
+            s_pictures = there, waits(kind);
+    std::printf("waiting: %ld frames of its own\n", gfx::s_frames);
     if (s_failed) {
         std::printf("adrift: %d failure(s)\n", s_failed);
         return 1;

@@ -14,6 +14,7 @@
 #undef private
 #include "gfx/gfx_vector.h"
 #include "ui/screen.h"
+#include "ui/small_console.h"
 
 #include <cmath>
 #include <cstdio>
@@ -31,7 +32,7 @@ static int s_failed;
 /* --- the renderer: what is asked of it is looked at --------------------------------------- */
 
 static float s_x0 = 1e9f, s_x1 = -1e9f, s_y0 = 1e9f, s_y1 = -1e9f;
-static int s_opacity, s_draws;
+static int s_opacity, s_plain, s_draws;
 static bool s_over;   /* over the results, the keys, or under the button, this frame */
 
 static void seen(float x, float y)
@@ -103,6 +104,8 @@ void surface(const Tinted *p, int n, const uint16_t *triangles, int ni)
 void picture(const Texture *, const Placed *, int, const uint16_t *, int) {}
 void push_opacity(float) { s_opacity++; }
 void pop_opacity() { s_opacity--; }
+void push_plain() { s_plain++; }
+void pop_plain() { s_plain--; }
 } // namespace gfx
 namespace ui {
 uint32_t alpha(uint32_t c, float a)   /* as screen.cpp's */
@@ -110,6 +113,7 @@ uint32_t alpha(uint32_t c, float a)   /* as screen.cpp's */
     a = std::max(0.f, std::min(1.f, a));
     return ((uint32_t)(((c >> 24) & 0xff) * a + 0.5f) << 24) | (c & 0xffffff);
 }
+void draw_cartridge(const jelly::View &, const jelly::Stand &, double, float, float, float, bool) {}      /* (not in a small one) */
 } // namespace ui
 
 /* --- the viewer ----------------------------------------------------------------------------- */
@@ -168,7 +172,7 @@ static Life live(Jelly &j, double from, double seconds, bool viewer, bool stutte
         l.drawn += s_draws > 0;
         l.over += s_over;
         s_over = false;
-        CHECK(s_opacity == 0);
+        CHECK(s_opacity == 0 && s_plain == 0);
         CHECK(std::isfinite(j.m_at.x + j.m_at.y + j.m_at.z) && std::isfinite(j.m_box.x + j.m_box.y + j.m_box.z));
         CHECK(std::isfinite(j.m_box_turn) && std::fabs(j.m_box_lean) <= 0.5f);
         CHECK(std::fabs(ui::jelly::size(j.m_up) - 1) < 0.01f);
@@ -233,7 +237,7 @@ int main(int argc, char **)
         const int asks = (i / 1500) % 2;
         e.draw_alone({960, 500}, 110 + 60 * (float)asks, 290, asks, t, 1 / 60.f, i % 4 ? 0.f : 1.f);
     }
-    CHECK(s_opacity == 0);
+    CHECK(s_opacity == 0 && s_plain == 0);
     std::printf("in the sheet: x %.0f..%.0f, y %.0f..%.0f\n", s_x0, s_x1, s_y0, s_y1);
     CHECK(s_x0 > 170 && s_x1 < 1750 && s_y0 > 60 && s_y1 < 1010);
     if (!s_failed)

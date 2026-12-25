@@ -108,8 +108,9 @@ else
     echo "  compilers: $HOST_CC, $HOST_CXX$( (( SANITIZED )) || echo ' - without ASan/UBSan: this host lacks their runtime')"
     (( SANITIZED )) || note "the host tests ran without ASan/UBSan (this host's compilers lack the runtime)"
     # name:arguments - every host test that needs neither a server nor the console
-    TESTS=(adrift: avcsps: fileio: fresh: home_sections: indexers: input: jelly: keephttp: lateskip: letters: livecushion: liveoutage:
-           pace: rangeio: remuxauto: "routes:$BASE_0_9_0" subsymbols: theme: transcodewhy: vdecroom:)
+    TESTS=(adrift: avcsps: fileio: fresh: friends: home_sections: indexers: input: jelly: keephttp: lateskip: letters: livecushion: liveoutage:
+           pace: rangeio: remuxauto: "routes:$BASE_0_9_0" sound: subsymbols: theme: transcodewhy: vdecroom:)
+    export JELLY5_TEST_OBJECTS="$TMP/objects"   # what the four of the places behind the pages all need is compiled once
     for t in "${TESTS[@]}"; do
         name="${t%%:*}"; arg="${t#*:}"
         out="$LOGS/check-$name.log"

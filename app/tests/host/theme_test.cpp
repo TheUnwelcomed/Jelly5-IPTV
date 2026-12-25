@@ -26,18 +26,6 @@
 #include <set>
 #include <string>
 
-const char *T(const char *nb) { return nb; }
-
-namespace ui {
-uint32_t alpha(uint32_t c, float a)   /* as screen.cpp's */
-{
-    a = std::max(0.f, std::min(1.f, a));
-    return ((uint32_t)(((c >> 24) & 0xff) * a + 0.5f) << 24) | (c & 0xffffff);
-}
-const gfx::Texture *launch_backdrop() { return nullptr; }
-float draw_wordmark(float, float, float size, float) { return 3 * size; }
-} // namespace ui
-
 /* --- the viewer ------------------------------------------------------------------------------- */
 
 using namespace ui;
@@ -243,11 +231,11 @@ static void brood()
         sea.quiet = (f / 7200) % 2 ? gfx::Rect{110, 380, 800, 320} : gfx::Rect{0, 0, 0, 0};
         b.live(sea, s_now, 1 / 60.f);
         for (const Brood::One &o : b.all()) {
-            CHECK(fine(o.at.x, o.at.y) && std::isfinite(o.angle + o.beat + o.z));
+            CHECK(fine(o.at.x, o.at.y) && std::isfinite(o.leaning() + o.beat + o.z + o.closed()) && o.z > -0.2f && o.z < 1.6f);
             lost += o.at.x < -260 || o.at.x > 2180 || o.at.y < -200 || o.at.y > 1280;
-            for (const auto &r : o.rope)
-                for (int k = 0; k < Brood::One::kKnots; k++)
-                    CHECK(std::isfinite(r[k].x) && std::isfinite(r[k].y));
+            for (int w = 0; w < o.ropes(); w++)
+                for (int k = 0; k < Medusa::kKnots; k++)
+                    CHECK(fine(o.knot(w, k).x, o.knot(w, k).y));
         }
         if (!b.all().empty()) {
             did[b.all()[0].act]++;
@@ -259,7 +247,7 @@ static void brood()
             story.clear();
         }
     }
-    CHECK(b.many() == 10);
+    CHECK(b.all().size() == 10);
     CHECK(lost < 0.001 * (double)n * 10);
     CHECK(s_share < 1 || did.size() >= 11);
     std::printf("the small ones, %.0f min: %zu things done, %.4f %% of the time out of sight\n", 120 * s_share, did.size(), 100 * lost / (double)n / 10);

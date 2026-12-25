@@ -34,6 +34,9 @@ distributed. Their original copyright notices are kept in the source files.
 | Roboto | Apache-2.0 (`app/assets/fonts/Roboto-NOTICE.txt`) |
 | Noto Emoji, Noto Naskh Arabic UI, Noto Sans Symbols (subset) | SIL Open Font License 1.1 (`app/assets/fonts/*-OFL.txt`, `*-NOTICE.txt`) |
 
+The signs over the cinema of Atlantis (`app/assets/cinema/`, a picture made by this project) follow the shapes of
+Noto Sans Linear B, SIL Open Font License 1.1; the font itself is not in the program.
+
 ## Libraries linked into the program
 
 Linked statically from the [ps5-payload-dev SDK](https://github.com/ps5-payload-dev/sdk)
