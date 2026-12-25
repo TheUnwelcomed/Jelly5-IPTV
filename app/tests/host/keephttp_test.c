@@ -187,8 +187,60 @@ static void *many(void *arg)
     return NULL;
 }
 
+/* How much of its stack a thread needs for requests, a handshake among them: the stack is painted
+ * before and looked at after. A thread that asks for nothing has 64 KB on the console, not the 8 MB
+ * it has here, and the first version of this went 69 KB deep (JELLY5_STACKS_V1). */
+enum { ROOM = 1 << 20, PAINT = 0xA5, MOST = 24 * 1024 };
+static void *a_few(void *arg)
+{
+    (void)arg;
+    keep_http_answer a;
+    static const char *const paths[] = {"/big?n=70001", "/chunks?n=70001", "/packed?n=300000", "/packedchunks?n=300000", "/cookies", "/hint", "/status?n=404", "/until?n=70001"};
+    for (int k = 0; k < 2; k++)
+        for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+            CHECK(get(paths[i], &a) == KEEP_HTTP_DONE, "%s from a thread of its own", paths[i]);
+            keep_http_free(&a);
+        }
+    CHECK(get_with("POST", "/echo", "X-One: 1\r\n", "{\"x\":1}", 5000, 1 << 20, &a) == KEEP_HTTP_DONE, "a post from a thread of its own");
+    keep_http_free(&a);
+    return NULL;
+}
+static void *nothing(void *arg) { return arg; }
+static size_t takes(void *(*what)(void *))
+{
+    uint8_t *room = NULL;
+    pthread_attr_t with;
+    pthread_t t;
+    size_t left = 0;
+    if (posix_memalign((void **)&room, 65536, ROOM) != 0)
+        return 0;
+    memset(room, PAINT, ROOM);
+    pthread_attr_init(&with);
+    pthread_attr_setstack(&with, room, ROOM);
+    if (pthread_create(&t, &with, what, NULL) == 0)
+        pthread_join(t, NULL);
+    pthread_attr_destroy(&with);
+    while (left < ROOM && room[left] == PAINT)
+        left++;
+    free(room);
+    return ROOM - left;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "--stack")) {
+        const size_t none = takes(nothing);      /* (this system's own part of it) */
+        for (int i = 2; i < argc; i++) {
+            base = argv[i];
+            keep_http_close_idle();
+            const size_t n = takes(a_few) - none;
+            printf("  %.5s requests take %zu bytes of a thread's stack\n", base, n);
+            CHECK(n > 0 && n <= MOST, "%zu bytes of stack, and it is to be at most %d", n, MOST);
+        }
+        keep_http_close_idle();
+        printf(failures ? "keephttp: %d failure(s) with the stack\n" : "keephttp: the stack is ok\n", failures);
+        return failures != 0;
+    }
     setvbuf(stdout, NULL, _IOLBF, 0);
     addresses();
     for (int i = 1; i < argc; i++) {

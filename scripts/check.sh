@@ -236,6 +236,34 @@ else
         fi
     fi
 
+    # 3c+. nothing the console may lack: its loader binds that to NULL without a word, and the app ends where it is
+    # called. (What only a library brings along, AV1's for one, is said and no more.)
+    NM="${READELF%readelf}nm"
+    [[ -n "$READELF" && -x "$NM" ]] || NM="$(command -v llvm-nm 2>/dev/null || true)"
+    comm -13 <(grep -v '^#' app/scripts/console-imports.txt | sort -u) <(sort -u app/build/imports.txt) | grep -v '^nuvio_import' > "$TMP/unproven"
+    find app/build/obj/src app/build/obj/engine -name '*.o' -print0 2>/dev/null | xargs -0 -r "${NM:-false}" -u 2>/dev/null | awk '$1=="U"{print $2}' | sort -u > "$TMP/ours"
+    ours="$(comm -12 "$TMP/unproven" "$TMP/ours" | tr '\n' ' ')"
+    if [[ ! -s "$TMP/ours" ]]; then
+        note "the app's own imports could not be read (${NM:-no llvm-nm})"
+    elif [[ -n "$ours" ]]; then
+        fail "the app calls what no build on a console has called before: $ours(app/scripts/console-imports.txt)"
+    elif [[ -s "$TMP/unproven" ]]; then
+        note "a library of the app imports what no build on a console had before: $(tr '\n' ' ' < "$TMP/unproven")"
+    else
+        pass "the app imports nothing a console has not had before"
+    fi
+
+    # 3c++. every thread has room for what it does (JELLY5_STACKS_V1): the console gives 64 KB where a computer gives 8 MB
+    OBJDUMP="${READELF%readelf}objdump"
+    [[ -n "$READELF" && -x "$OBJDUMP" ]] || OBJDUMP="$(command -v llvm-objdump 2>/dev/null || true)"
+    rc=0
+    LLVM_OBJDUMP="$OBJDUMP" python3 app/scripts/stack-check.py "$ELF" app/src > "$TMP/stacks" 2>&1 || rc=$?
+    case $rc in
+    0) pass "$(tail -1 "$TMP/stacks")" ;;
+    3) fail "a thread of the app has too little stack:"; sed 's/^/        /' "$TMP/stacks" | cut -c1-600 ;;
+    *) note "$(tail -1 "$TMP/stacks")" ;;
+    esac
+
     # 3d. the package: its integrity as the build's own inspection read it, and the zip
     if [[ "$BUILD_MODE" != 0 ]]; then
         if grep -a -q '^integrity: valid' "$LOGS/build.log" 2>/dev/null; then
@@ -285,6 +313,7 @@ EOF
             "QUICKSTART_V1|connections from the start, as the last one from there"
             "JUMP_V1|waiting for a second of film"
             "KEEPALIVE_V1|the server took no request"
+            "SAFESTART_V1|the last start did not get to its menus"
             "FRESH_V1 (the server's word)|the library changed: %d added"
             "FRESH_V1|asking for what is new"
             "USEARCH_V1|/UnwelcomedSearch/State"

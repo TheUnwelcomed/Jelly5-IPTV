@@ -34,7 +34,7 @@
 #define KEEP_FIRST_S     5.0           /* a kept connection that says nothing for so long: a new one is tried */
 #define KEEP_IDLE_MOST   16
 #define KEEP_HEAD        (32 * 1024)
-#define KEEP_RAW         (16 * 1024)
+#define KEEP_PIECE       (16 * 1024)
 #define KEEP_ADDRS       6
 #define KEEP_CONNECT_S   8.0
 
@@ -48,7 +48,12 @@ typedef struct conn {
     time_t  idle_date;                 /* ...and by the one that does not */
     char    to[320];                   /* "https://host:port" */
     int     at, n;                     /* bytes in buf not read yet */
-    uint8_t buf[KEEP_HEAD];
+    /* What is read and written goes through these, never over the stack: a thread may have no more
+     * than 64 KB of that (thread_stack.h). Each is one request's at a time, as the connection is. */
+    uint8_t buf[KEEP_HEAD];            /* the head of an answer, and what came with it */
+    uint8_t raw[KEEP_PIECE];           /* TLS, as it is on the line */
+    uint8_t part[KEEP_PIECE];          /* some of the body */
+    uint8_t loose[KEEP_PIECE];         /* ...unpacked */
 } conn;
 
 typedef struct target {
@@ -62,7 +67,7 @@ enum { IO_OK = 0, IO_CLOSED = -1, IO_QUIET = -2, IO_BAD = -3 };
 
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static conn   *s_idle;                 /* the last one used first */
-static int     s_idle_n, s_answers, s_made;
+static int     s_idle_n, s_answers, s_made, s_off;
 static SSL_CTX *s_tls;
 
 static double now_s(void)
@@ -170,22 +175,20 @@ static int send_all(conn *c, const void *data, size_t n, double until)
 
 static int push_out(conn *c, double until)
 {
-    char b[4096];
     int n, rc;
-    while ((n = BIO_read(c->out, b, sizeof b)) > 0)
-        if ((rc = send_all(c, b, (size_t)n, until)) != IO_OK)
+    while ((n = BIO_read(c->out, c->raw, sizeof c->raw)) > 0)
+        if ((rc = send_all(c, (const char *)c->raw, (size_t)n, until)) != IO_OK)
             return rc;
     return IO_OK;
 }
 
 static int pull_in(conn *c, double until)
 {
-    uint8_t raw[KEEP_RAW];
     const int rc = wait_ready(c, POLLIN, until);
     if (rc != IO_OK)
         return rc;
-    const ssize_t k = recv(c->fd, raw, sizeof raw, 0);
-    if (k <= 0 || BIO_write(c->in, raw, (int)k) != (int)k)
+    const ssize_t k = recv(c->fd, c->raw, sizeof c->raw, 0);
+    if (k <= 0 || BIO_write(c->in, c->raw, (int)k) != (int)k)
         return IO_CLOSED;
     return IO_OK;
 }
@@ -348,7 +351,7 @@ static int gone(conn *c)
 
 static double idle_for(const conn *c)
 {
-    const double a = now_s() - c->idle_since, b = difftime(time(NULL), c->idle_date);
+    const double a = now_s() - c->idle_since, b = (double)(time(NULL) - c->idle_date);
     return a > b ? a : b;
 }
 
@@ -418,6 +421,8 @@ void keep_http_close_idle(void)
         c = next;
     }
 }
+
+void keep_http_off(void) { __atomic_store_n(&s_off, 1, __ATOMIC_RELAXED); }
 
 void keep_http_counts(int *answers, int *made, int *idle)
 {
@@ -532,7 +537,7 @@ static int store(sink *s, const uint8_t *p, size_t n)
     return IO_OK;
 }
 
-static int pour(sink *s, uint8_t *p, int n)
+static int pour(sink *s, uint8_t *p, int n, uint8_t *loose)
 {
     if (!s->gzip)
         return store(s, p, (size_t)n);
@@ -546,16 +551,15 @@ static int pour(sink *s, uint8_t *p, int n)
     s->z.next_in = p;
     s->z.avail_in = (unsigned)n;
     while (s->z.avail_in > 0 && !s->ended && !s->out->too_long) {
-        uint8_t b[16 * 1024];
-        s->z.next_out = b;
-        s->z.avail_out = sizeof b;
+        s->z.next_out = loose;
+        s->z.avail_out = KEEP_PIECE;
         const int rc = inflate(&s->z, Z_NO_FLUSH);
         if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR)
             return IO_BAD;
-        if (store(s, b, sizeof b - s->z.avail_out) != IO_OK)
+        if (store(s, loose, KEEP_PIECE - s->z.avail_out) != IO_OK)
             return IO_BAD;
         s->ended = rc == Z_STREAM_END;
-        if (rc == Z_BUF_ERROR && s->z.avail_out == sizeof b)
+        if (rc == Z_BUF_ERROR && s->z.avail_out == KEEP_PIECE)
             break;
     }
     return IO_OK;
@@ -578,12 +582,11 @@ static int read_line(conn *c, char *line, int cap, double timeout_s)
 
 static int read_part(conn *c, sink *s, int64_t n, double timeout_s)
 {
-    uint8_t b[16 * 1024];
     while (n != 0) {                   /* below 0: until the server hangs up */
-        const int k = receive(c, b, n > 0 && n < (int64_t)sizeof b ? (int)n : (int)sizeof b, now_s() + timeout_s);
+        const int k = receive(c, c->part, n > 0 && n < KEEP_PIECE ? (int)n : KEEP_PIECE, now_s() + timeout_s);
         if (k < 0)
             return n < 0 && k == IO_CLOSED ? IO_OK : k;
-        const int rc = pour(s, b, k);
+        const int rc = pour(s, c->part, k, c->loose);
         if (rc != IO_OK)
             return rc;
         if (s->out->too_long)          /* (it may have no end) */
@@ -708,7 +711,7 @@ int keep_http(const char *method, const char *url, const char *headers, const vo
 {
     memset(out, 0, sizeof *out);
     target t;
-    if (!url || take_apart(url, &t) != 0)
+    if (__atomic_load_n(&s_off, __ATOMIC_RELAXED) || !url || take_apart(url, &t) != 0)
         return KEEP_HTTP_NOT_HERE;
     size_t n;
     char *request = write_request(method, &t, headers, body, body_len, &n);

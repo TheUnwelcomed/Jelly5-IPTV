@@ -281,6 +281,8 @@ fi
 # import so the app can log the NULL ones at start (nuvio_import_check).
 IMPORTS="${BUILD}/imports.txt"
 llvm-nm "${BUILD}/llvm-pie.elf" | awk '$1=="U"{print $2}' | sort -u > "${IMPORTS}"
+UNPROVEN="$(comm -13 <(grep -v '^#' "${APP_ROOT}/scripts/console-imports.txt" | sort -u) "${IMPORTS}" | grep -v '^nuvio_import' | tr '\n' ' ' || true)"
+[[ -z "${UNPROVEN// }" ]] || echo "  note: not used by a build that ran on a console before: ${UNPROVEN}"
 python3 - "${IMPORTS}" "${BUILD}/obj/import_check.c" <<'PY'
 import sys
 names = [n for n in open(sys.argv[1]).read().split() if n and not n.startswith("nuvio_import")]
@@ -303,6 +305,12 @@ if command -v llvm-readelf >/dev/null; then
 else
     echo "  warning: llvm-readelf not found: the kernel-import check was skipped"
 fi
+# Jelly5-IPTV, JELLY5_STACKS_V1: a thread that goes deeper than its stack takes the app with it,
+# and only on the console (thread_stack.h). So the finished app is measured.
+STACKS=0
+python3 "${APP_ROOT}/scripts/stack-check.py" "${BUILD}/llvm-pie.elf" "${APP_ROOT}/src" > "${BUILD}/stack-check.txt" 2>&1 || STACKS=$?
+sed 's/^/  /' "${BUILD}/stack-check.txt"
+[[ "${STACKS}" != 3 ]] || die "a thread of the app has too little stack for what it does (above): it would crash on the console"
 
 # --- Convert, sign, assemble ------------------------------------------------------------
 log "converting + signing"

@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 extern "C" {
 #include <libavformat/avio.h>
@@ -150,10 +151,11 @@ HttpResponse http_request(const std::string &method, const std::string &url,
             from = to + 1;
         }
     }
-    unsigned char buf[16384];
+    /* (not on the stack: thread_stack.h) */
+    const std::unique_ptr<unsigned char[]> buf(new unsigned char[8192]);
     int n;
-    while (res.body.size() < kMaxBody && (n = avio_read(io, buf, sizeof buf)) > 0)
-        res.body.append((const char *)buf, (size_t)n);
+    while (res.body.size() < kMaxBody && (n = avio_read(io, buf.get(), 8192)) > 0)
+        res.body.append((const char *)buf.get(), (size_t)n);
     avio_closep(&io);
     if (res.body.size() >= kMaxBody) {   /* cut short: not an answer to read as one */
         res.body.clear();

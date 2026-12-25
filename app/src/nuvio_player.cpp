@@ -47,6 +47,7 @@
 #include "evo_stream_io.h"
 #include "evo_subsync.h"
 #include "evo_thread.h"
+#include "thread_stack.h"
 #include "evo_vdec.h"
 #include "pp_playback.h"
 #include "jelly5_vr.h"
@@ -1449,7 +1450,7 @@ extern "C" void nuvio_player_run(const char *json)
     if (!s.req.subtitle_requests.empty()) {
         SubFetch *f = new SubFetch{s.req.subtitle_requests, s.req.prefs.subtitle_langs, session};
         pthread_t t;
-        if (pthread_create(&t, nullptr, subtitle_fetch_thread, f) == 0)
+        if (jelly5_thread(&t, subtitle_fetch_thread, f) == 0)
             pthread_detach(t);
         else
             delete f;

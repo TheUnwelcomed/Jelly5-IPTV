@@ -49,6 +49,8 @@ void keep_http_free(keep_http_answer *a);
 void keep_http_counts(int *answers, int *made, int *idle);
 /* Closes what is idle. */
 void keep_http_close_idle(void);
+/* From now on everything is KEEP_HTTP_NOT_HERE: the caller's old way for all of it. */
+void keep_http_off(void);
 
 #ifdef __cplusplus
 }

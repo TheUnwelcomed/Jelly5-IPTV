@@ -1832,7 +1832,7 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             s_reports--;
         }
         pthread_t reporter;
-        const bool reporting = pthread_create(&reporter, nullptr, reporter_thread, nullptr) == 0;
+        const bool reporting = jelly5_thread(&reporter, reporter_thread, nullptr) == 0;
         if (!reporting)
             evo_bt("jelly5: no thread for progress reports");
 

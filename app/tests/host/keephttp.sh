@@ -31,4 +31,9 @@ python3 "$here/keephttp_server.py" --cert "$build/cert.pem" --key "$build/key.pe
 for f in http https; do
     for _ in $(seq 100); do [[ -s "$build/$f" ]] && break; sleep 0.05; done
 done
-"$build/keephttp-test" "http://127.0.0.1:$(cat "$build/http")" "https://127.0.0.1:$(cat "$build/https")"
+at=("http://127.0.0.1:$(cat "$build/http")" "https://127.0.0.1:$(cat "$build/https")")
+"$build/keephttp-test" "${at[@]}"
+# as the console's build is made (the sanitizers have frames of their own)
+"$cc" -std=gnu11 -D_GNU_SOURCE -O2 -I "$root/app/src" "$root/app/src/keep_http.c" "$here/keephttp_test.c" \
+    -o "$build/keephttp-stack" -lssl -lcrypto -lz -lpthread
+"$build/keephttp-stack" --stack "${at[@]}"

@@ -16,6 +16,7 @@
 #include "app/fresh.h"
 #include "app/livetv.h"
 #include "app/i18n.h"
+#include "keep_http.h"
 #include "app/perf.h"
 #include "app/remote.h"
 #include "app/seerr_service.h"
@@ -1419,6 +1420,41 @@ accounts::Account s_boot_account;
 bool s_boot_has_account = false;
 jf::Client *s_boot_client = nullptr;
 
+/* Jelly5-IPTV, JELLY5_SAFESTART_V1: a start writes that it has begun, and once its menus have been
+ * up for a few seconds, that it is through. Where the last one only began, it ended before them, and
+ * this one asks the server the old way (FFmpeg's client, not keep_http.c): a fault there cannot keep
+ * the app from opening twice. (Closed with the PS button that early looks the same: one slower
+ * start, no more.) */
+constexpr const char *kStarting = "/download0/jelly5/starting";
+constexpr double kStarted = 6.0;
+bool s_starting = false;
+void start_mark(char c)
+{
+    if (std::FILE *f = std::fopen(kStarting, "w")) {
+        std::fputc(c, f);
+        std::fclose(f);
+    }
+}
+void start_begins()
+{
+    int last = 0;
+    if (std::FILE *f = std::fopen(kStarting, "r")) {
+        last = std::fgetc(f);
+        std::fclose(f);
+    }
+    if (last == '1') {
+        keep_http_off();
+        evo_bt("jelly5: the last start did not get to its menus: this one asks the server the old way");
+    }
+    start_mark('1');
+    s_starting = true;
+}
+void start_is_through()
+{
+    s_starting = false;
+    start_mark('0');
+}
+
 void *boot(void *)
 {
     if (s_boot_has_account)
@@ -2693,6 +2729,8 @@ void play(jf::Item item, bool from_start, bool shuffle = false, const std::vecto
  * loop calls this each pass with the loading frame up, and no frame waits on it. */
 bool start_film()
 {
+    if (s_starting)
+        start_is_through();   /* (the menus were there to choose it in) */
     if (!s_film || !s_player_lock.try_lock())
         return false;
     std::lock_guard<std::mutex> g(s_player_lock, std::adopt_lock);
@@ -2841,9 +2879,12 @@ int main()
     s_client = s_boot_client = s_boot_has_account ? client_for(s_boot_account) : new_client(JELLY5_SERVER);
     reset_screens();
 
+    start_begins();
     pthread_t w;
-    pthread_create(&w, nullptr, boot, nullptr);
-    pthread_detach(w);
+    if (jelly5_thread(&w, boot, nullptr) == 0)
+        pthread_detach(w);
+    else
+        boot(nullptr);   /* (nothing else would get the app past its first screen) */
 
     /* No self-exit: exit() teardown faults in an app process (SIGSYS, seen on
      * hardware and in EVO). The app is closed with the PS button. */
@@ -2892,6 +2933,12 @@ int main()
         }
         if (gate.kind != Gate::None)
             open_gate(gate);
+        if (s_starting && (phase == Phase::Home || phase == Phase::Gate)) {
+            static double up = 0;
+            up = up > 0 ? up : now_s();
+            if (now_s() - up > kStarted)
+                start_is_through();
+        }
         accounts::Account follow;
         bool follow_set = false;
         {

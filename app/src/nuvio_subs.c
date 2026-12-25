@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "nuvio_subs.h"
+#include "thread_stack.h"
 
 #include "sub_symbols.h"
 #include "ui_assets.h"
@@ -1375,7 +1376,7 @@ int nuvio_subs_add_external(const char *url, const char *lang, const char *label
     pthread_mutex_lock(&s_lock);
     if (!s_loader_up) {
         pthread_t th;
-        if (pthread_create(&th, NULL, ext_loader, NULL) == 0) {
+        if (jelly5_thread(&th, ext_loader, NULL) == 0) {
             pthread_detach(th);
             s_loader_up = 1;
         }

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui_image.h"
+#include "thread_stack.h"
 #include "keep_http.h"
 
 #include "evo_boot_trace.h"
@@ -685,7 +686,7 @@ static int request(const char *url, int max_w, int max_h, int blur, int ahead)
      * four until JELLY5_KEEPALIVE_V1: another one costs no connection now). */
     while (s_worker < 6) {
         pthread_t t;
-        if (pthread_create(&t, NULL, worker, NULL) != 0)
+        if (jelly5_thread(&t, worker, NULL) != 0)
             break;
         pthread_detach(t);
         s_worker++;
