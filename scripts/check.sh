@@ -108,8 +108,8 @@ else
     echo "  compilers: $HOST_CC, $HOST_CXX$( (( SANITIZED )) || echo ' - without ASan/UBSan: this host lacks their runtime')"
     (( SANITIZED )) || note "the host tests ran without ASan/UBSan (this host's compilers lack the runtime)"
     # name:arguments - every host test that needs neither a server nor the console
-    TESTS=(avcsps: fileio: fresh: home_sections: indexers: input: jelly: keephttp: lateskip: letters: livecushion: liveoutage:
-           pace: rangeio: remuxauto: "routes:$BASE_0_9_0" subsymbols: transcodewhy: vdecroom:)
+    TESTS=(adrift: avcsps: fileio: fresh: home_sections: indexers: input: jelly: keephttp: lateskip: letters: livecushion: liveoutage:
+           pace: rangeio: remuxauto: "routes:$BASE_0_9_0" subsymbols: theme: transcodewhy: vdecroom:)
     for t in "${TESTS[@]}"; do
         name="${t%%:*}"; arg="${t#*:}"
         out="$LOGS/check-$name.log"
@@ -317,6 +317,8 @@ EOF
             "FRESH_V1 (the server's word)|the library changed: %d added"
             "FRESH_V1|asking for what is new"
             "USEARCH_V1|/UnwelcomedSearch/State"
+            "THEMES_V1|the theme is %d now"
+            "ADRIFT_V1|left alone, scene %d"
         )
         missing=""
         for m in "${MARKS[@]}"; do

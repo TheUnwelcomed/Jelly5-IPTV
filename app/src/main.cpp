@@ -30,6 +30,7 @@
 #include "gfx/art.h"
 #include "gfx/gfx.h"
 #include "gfx/gfx_pool.h"
+#include "ui/adrift.h"
 #include "ui/album.h"
 #include "ui/detail.h"
 #include "ui/home.h"
@@ -44,6 +45,7 @@
 #include "ui/search.h"
 #include "ui/seerr_detail.h"
 #include "ui/settings_screen.h"
+#include "ui/small_console.h"
 #include "ui/syncplay_screen.h"
 #include "ui/theme.h"
 #include "ui/theme_screen.h"
@@ -1486,9 +1488,11 @@ struct Origin {
     const ui::Screen *page = nullptr;
 };
 Origin s_origin;
-ui::Screensaver s_saver;
-constexpr double kSaverAfter = 300.0;   /* 5 minutes without a button */
-
+ui::Screensaver s_saver;                /* in PS VR2; on the TV: */
+/* Jelly5-IPTV, JELLY5_ADRIFT_V1: what a page does when it is left alone (ui/adrift.h). */
+ui::Adrift s_adrift;
+bool s_leaves = false;                  /* it is about to: the next frame notes where its pictures are */
+bool left_alone() { return s_saver.on() || s_adrift.on() || s_leaves; }
 /* The screensaver's slides: every backdrop on the home screen, once. */
 std::vector<ui::Screensaver::Slide> saver_slides()
 {
@@ -1522,6 +1526,100 @@ int s_nav_tab = ui::Nav::Home;     /* focused tab while s_nav_focus */
 /* ---- music behind the menus ------------------------------------------------------------ */
 std::atomic<int> s_music_on{0};       /* a track (and its queue) plays headless: its threads */
 std::shared_ptr<std::atomic<bool>> s_music_stop;   /* the latest music's own stop (main thread) */
+
+/* ---- a page left alone (JELLY5_ADRIFT_V1) ----------------------------------------------- */
+int s_scene = -1;                       /* a viewer asked to see one (the theme page): that one, the next time the next */
+bool s_asked = false;
+ui::Adrift::Kind adrift_kind()
+{
+    if (s_asked) {
+        s_asked = false;
+        s_scene = (s_scene + 1) % ui::Adrift::kKinds;
+        return (ui::Adrift::Kind)s_scene;
+    }
+    if (s_music_on)
+        return ui::Adrift::Record;
+    switch (s_stack.empty() || s_tab == ui::Nav::Settings ? s_tab : ui::Nav::Home) {
+    case ui::Nav::Movies: return ui::Adrift::Tickets;
+    case ui::Nav::Shows: return ui::Adrift::Brood;
+    case ui::Nav::Music: return ui::Adrift::Record;
+    case ui::Nav::LiveTv: return ui::Adrift::OnAir;
+    case ui::Nav::Search: return ui::Adrift::Torch;
+    case ui::Nav::Settings: return ui::Adrift::Arcade;
+    default: return ui::Adrift::Orbit;
+    }
+}
+std::vector<jf::Item> s_adrift_items;   /* what it has to show, and to offer, */
+ui::Action s_wanted;                    /* and what the viewer took of that */
+/* Live TV's channels, with what is on them (the favourites come first there). */
+bool s_channels_later = false;          /* they were not loaded yet when the scene began */
+std::vector<ui::Adrift::Title> adrift_channels(size_t most)
+{
+    std::vector<ui::Adrift::Title> out;
+    const livetv::GuideRef guide = livetv::guide();
+    const int64_t now = livetv::now();
+    for (const jf::Item &ch : guide->channels) {
+        if (out.size() >= most)
+            break;
+        const jf::Item *on = guide->on_at(ch.id, now);
+        std::string line = on ? on->name : "";
+        if (on && on->end_utc > now)
+            line += "  \xC2\xB7  " + std::string(T("Slutter kl. ")) + livetv::clock(on->end_utc);
+        s_adrift_items.push_back(ch);
+        s_adrift_items.back().type = "TvChannel";
+        out.push_back({ch.id, ch.name, line, on ? livetv::picture_url(*on, 640) : "", livetv::logo_url(ch, 320), on ? livetv::picture_url(*on, 1280) : "", ui::Adrift::Title::Station});
+    }
+    return out;
+}
+/* The titles on the home screen, each once; for Music the albums among them; for Live TV its
+ * channels, and those too for the tickets in Movies. */
+std::vector<ui::Adrift::Title> adrift_titles(ui::Adrift::Kind kind)
+{
+    s_adrift_items.clear();
+    s_channels_later = false;
+    if (kind == ui::Adrift::OnAir)
+        return adrift_channels(40);
+    std::vector<ui::Adrift::Title> out;
+    if (kind == ui::Adrift::Tickets && livetv::available()) {
+        out = adrift_channels(24);
+        s_channels_later = out.empty();
+        livetv::refresh();
+    }
+    std::set<std::string> seen;
+    const auto keep = [&](const jf::Item &it, ui::Adrift::Title t) {
+        s_adrift_items.push_back(it);
+        out.push_back(std::move(t));
+    };
+    const size_t most = out.size() + 60;
+    std::lock_guard<std::mutex> g(s_state.lock);
+    const auto add = [&](const jf::Item &it) {
+        if (out.size() >= most)
+            return;
+        const bool music = it.type == "MusicAlbum" || it.type == "Audio" || it.type == "Playlist";
+        if (music != (kind == ui::Adrift::Record))
+            return;
+        if (music) {
+            const std::string cover = ui::poster_url(*s_client, it, 480);
+            if (!cover.empty() && seen.insert(cover).second)
+                keep(it, {it.id, it.name, it.album_artist, cover, cover, ""});
+            return;
+        }
+        const std::string backdrop = s_client->image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, 1920);
+        if (backdrop.empty() || !seen.insert(backdrop).second)
+            return;
+        std::string line = it.year ? std::to_string(it.year) : std::string();
+        if (!it.genres.empty())
+            line += (line.empty() ? "" : "  \xC2\xB7  ") + it.genres[0];
+        keep(it, {it.id, it.type == "Episode" ? it.series_name : it.name, line, s_client->image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, 640), ui::poster_url(*s_client, it, 480), backdrop, it.type == "Series" || it.type == "Episode" || it.type == "Season" ? ui::Adrift::Title::Show : ui::Adrift::Title::Film});
+    };
+    for (const jf::Item &it : s_state.model.hero)
+        add(it);
+    for (const ui::HomeRow &r : s_state.model.rows)
+        if (r.kind != ui::HomeRow::Libraries)
+            for (const jf::Item &it : r.items)
+                add(it);
+    return out;
+}
 bool s_group_play = false;              /* this Play came from the SyncPlay group: play it here */
 /* A queue being found (resolve_play), one at a time: the session it is for, + 1 (0: none).
  * Another account's session is not held up by a lookup still running for the last one. */
@@ -1867,7 +1965,7 @@ bool keep_fresh()
     if (s_rows_failed.exchange(false))
         s_fresh.again(now);
     if (s_fresh.ask(now, time(nullptr), remote::library_changes(), s_rows_at,
-                    !s_saver.on() && s_client->unreachable_streak() == 0)) {
+                    !left_alone() && s_client->unreachable_streak() == 0)) {
         const bool said = s_fresh.take_changed();
         evo_bt("jelly5: asking for what is new (%s)", said ? "the library changed" : "the rows are old");
         jf::Client *c = s_client;
@@ -1986,7 +2084,8 @@ void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool
             open_tab(s_nav_tab);         /* tvOS-style: focusing a tab opens it */
         return;
     }
-    if (s_tab == ui::Nav::Discover && s_stack.empty() && s_discover->empty() && (p & NUVIO_BTN_CROSS)) {
+    const bool wanted = s_wanted.kind != ui::Action::None;   /* Jelly5-IPTV, JELLY5_ADRIFT_V1 */
+    if (!wanted && s_tab == ui::Nav::Discover && s_stack.empty() && s_discover->empty() && (p & NUVIO_BTN_CROSS)) {
         const seerr_service::Snapshot sn = seerr_service::snapshot();
         if (sn.state == seerr_service::State::Ready)
             refresh_discover(0, true);   /* the empty tab: ✕ asks Seerr again */
@@ -1998,7 +2097,7 @@ void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool
         return;
     }
     ui::Screen *in_screen = screen_for(s_tab);
-    const ui::Action a = in_screen->input(p);
+    const ui::Action a = wanted ? s_wanted : in_screen->input(p);
     if (in_screen->take_bump())
         nuvio_input_pulse(70, 45);   /* a soft bump at the edge */
     if (a.kind == ui::Action::Play || a.kind == ui::Action::PlayFromStart || a.kind == ui::Action::PlayShuffled) {
@@ -2037,7 +2136,7 @@ void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool
         const bool seerr_page = a.item.external() && (a.item.ext.jellyfin_id.empty() ||
                                                       a.item.ext.status == (int)seerr::Status::PartiallyAvailable);
         ui::Screen::Card from;
-        const bool have_from = screen_for(s_tab)->focused_card(&from);
+        const bool have_from = !wanted && screen_for(s_tab)->focused_card(&from);
         if (s_stack.size() >= 8) {   /* "more like this" chains stay bounded */
             ui::Screen *gone = s_stack.front().get();
             if (gone == s_now_page)   /* a freed page's address can come back: forget it */
@@ -2196,6 +2295,23 @@ bool apply_views(const std::vector<jf::Item> &views)
 }
 
 /* ---- drawing (GPU, src/gfx) ------------------------------------------------------ */
+/* Jelly5-IPTV, JELLY5_THEMES_V1: how far the start has come, for a theme's launch screen to say. */
+Phase s_starts = Phase::Connecting;     /* the phase on the screen (draw_frame) */
+std::vector<ui::StartLine> start_lines()
+{
+    using ui::StartLine;
+    const bool lost = s_starts == Phase::Failed, there = s_starts == Phase::Loading || s_starts == Phase::Home, home = s_starts == Phase::Home;
+    std::vector<StartLine> l;
+    l.push_back({StartLine::There, T("konsoll"), "jelly5 " JELLY5_VERSION});
+    l.push_back({there ? StartLine::There : lost ? StartLine::Missing : StartLine::Waits, T("server"), there ? T("svarer") : lost ? T("svarer ikke") : T("ringer den opp")});
+    if (!lost) {
+        l.push_back({home ? StartLine::There : StartLine::Waits, T("bibliotek"), home ? T("åpent") : there ? T("hentes") : T("venter")});
+        l.push_back({home ? StartLine::There : StartLine::Waits, T("direkte-TV"), !home ? T("venter") : livetv::available() ? T("på lufta") : T("ingen")});
+    }
+    l.push_back({StartLine::There, T("manet"), T("våken")});
+    return l;
+}
+
 /* The launch screen: starting up, a server that does not answer, nothing to show.
  * The backdrop the PS5 shows while it launches the app (the same picture), the
  * mark in the middle, and under it what is going on. busy: a thin line runs
@@ -2211,13 +2327,18 @@ void draw_launch(double t, float a, const std::string &title, const std::string 
         first = t;
     const double age = t - first;
     gfx::push_opacity(a);
-    if (const gfx::Texture *bg = ui::launch_backdrop())
+    const bool theme = ui::theme::has_world();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    if (theme)
+        ui::theme::page(0);
+    else if (const gfx::Texture *bg = ui::launch_backdrop())
         gfx::image({0, 0, gfx::W, gfx::H}, bg, 1.f, 0, true);
     else
         gfx::fill({0, 0, gfx::W, gfx::H}, 0xff07070cu);
     gfx::push_opacity(ui::smoothstep(std::min(1.f, (float)age / 0.6f)));   /* the mark fades in */
-    ui::draw_brand(gfx::W / 2 - ui::brand_width(110) / 2, 560, 110);
+    ui::draw_brand(gfx::W / 2 - (theme ? ui::theme::brand_wide(110) : ui::brand_width(110)) / 2, 560, 110);
     gfx::pop_opacity();
+    if (theme && busy)
+        ui::draw_start_lines(start_lines(), {96, 884}, age, t, 1);
     gfx::push_opacity(ui::smoothstep(std::max(0.f, std::min(1.f, (float)(age - 1.0) / 0.5f))));
     float y = 650;
     if (busy) {   /* a short light sliding along a faint track, eased at both ends */
@@ -2257,6 +2378,11 @@ bool tick_theme(double t, float dt)
     const bool alive = ui::theme::tick(t, dt, at.tm_hour * 60 + at.tm_min, at.tm_mon + 1, at.tm_mday);
     static double last = -10;
     static uint32_t was = 0;
+    static int on = -1;
+    if (ui::theme::kind() != on) {
+        on = ui::theme::kind();
+        evo_bt("jelly5: the theme is %d now", on);
+    }
     const uint32_t light = ui::theme::light_bar();
     if (s_light_again)
         s_light_again = false, was = 0;
@@ -2281,6 +2407,7 @@ bool draw_frame(double t, float dt)
     {
         std::lock_guard<std::mutex> g(s_state.lock);
         phase = s_state.phase;
+        s_starts = phase;
         message = s_state.message;
         /* The tabs fill in behind the home screen: two seconds after it is up, each
          * one's first page and first posters, so opening a tab shows a full grid. */
@@ -2403,11 +2530,18 @@ bool draw_frame(double t, float dt)
         gfx::end_frame();
         return true;
     }
+    static std::vector<art::Shown> s_shown;
+    if (s_leaves) {   /* Jelly5-IPTV, JELLY5_ADRIFT_V1 */
+        s_shown.clear();
+        art::note(&s_shown);
+    }
+    if (s_adrift.on() && phase != Phase::Home)
+        s_adrift.stop(t);
     static double s_since = 0;   /* when the phase on screen began */
     static Phase s_was = Phase::Gate;
     if (phase != s_was)
         s_was = phase, s_since = t;
-    switch (phase) {
+    if (!s_adrift.on() || s_adrift.over_screen(t)) switch (phase) {
     case Phase::Connecting:
     case Phase::Loading: {
         /* Connecting longer than a moment: the way out is shown (○ works from the start). */
@@ -2521,9 +2655,30 @@ bool draw_frame(double t, float dt)
     }
     if (ui::marquee_take_animating())
         animating = true;   /* a focused title is gliding to show its end */
+    if (s_leaves) {
+        s_leaves = false;
+        art::note(nullptr);
+        const ui::Adrift::Kind kind = adrift_kind();
+        s_adrift.start(kind, s_shown, adrift_titles(kind), t);
+        evo_bt("jelly5: left alone, scene %d, %zu pictures and %zu titles", (int)kind, s_shown.size(), s_adrift_items.size());
+    }
+    if (s_adrift.on()) {
+        static NuvioStatus st;      /* (large, and only looked at here) */
+        static NuvioRequest req;
+        if (s_channels_later && livetv::guide()->loaded) {      /* here they are */
+            s_channels_later = false;
+            s_adrift.add(adrift_channels(24));
+        }
+        if (!s_music_on)
+            s_adrift.plays({}, 0, 0, false);
+        else if (nuvio_player_now_playing(&st, &req, nullptr))
+            s_adrift.plays({req.id, req.title, req.artist, req.cover, req.cover, ""}, st.position, st.duration, st.paused);
+        s_adrift.draw(t, dt);
+        animating = true;
+    }
     if (vr_room)
         gfx::vr_scene_end();
-    else
+    else if (!s_adrift.on())
         ui::theme::over_all();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
     gfx::end_frame();
     startup_mark("first frame");
@@ -2998,10 +3153,32 @@ int main()
                 s_saver.stop();
                 in.pressed = 0;
                 animating = true;
+            } else if (s_adrift.on()) {
+                const ui::Adrift::Title *offer = in.pressed & NUVIO_BTN_CROSS ? s_adrift.offers() : nullptr;
+                const auto taken = std::find_if(s_adrift_items.begin(), s_adrift_items.end(), [&](const jf::Item &it) { return offer && it.id == offer->id; });
+                if (taken != s_adrift_items.end()) {     /* on to that title's page, or to the channel */
+                    s_wanted.kind = taken->type == "TvChannel" ? ui::Action::Play : ui::Action::Open;
+                    s_wanted.item = *taken;
+                    s_nav_focus = false;
+                    s_adrift.stop(now_s() - t0, true);
+                    in.pressed = NUVIO_BTN_CROSS;
+                } else {
+                    if (!s_adrift.input(in.pressed))
+                        s_adrift.stop(now_s() - t0);
+                    in.pressed = 0;
+                }
+                animating = true;
             }
-        } else if (!s_saver.on() && phase == Phase::Home && !ime::active() && now_s() - last_input > kSaverAfter) {
-            s_saver.start(saver_slides(), now_s() - t0);
-            animating = true;
+        } else if (!left_alone() && phase == Phase::Home && !ime::active()) {
+            const int after = settings::get().local.idle_minutes;
+            s_asked = ui::theme::take_alone();
+            if ((after > 0 && now_s() - last_input > 60.0 * after) || s_asked) {
+                if (jelly5_vr_active())
+                    s_saver.start(saver_slides(), now_s() - t0);
+                else
+                    s_leaves = true;
+                animating = true;
+            }
         }
 
         jf::Item chosen;
@@ -3015,6 +3192,7 @@ int main()
                 set_phase(Phase::Gate);
             } else if (phase == Phase::Home && s_home_version == s_model_version)
                 shell_input(in.pressed, &chosen, &chose, &from_start, &shuffle);
+            s_wanted = ui::Action();
         }
         if (phase == Phase::Gate)
             gate_poll();
@@ -3064,8 +3242,9 @@ int main()
         if (chose) {
             const std::vector<jf::Item> queue = std::move(s_queue);
             s_queue.clear();
+            s_adrift.stop(now_s() - t0, true);
             play(chosen, from_start, shuffle, queue.empty() ? nullptr : &queue, s_queue_start);
-            last = now_s();
+            last = last_input = now_s();      /* (whoever watched a film was not away) */
             waited = true;
             continue;
         }
@@ -3154,7 +3333,7 @@ int main()
         }
         if (s_saver.on())
             usleep(25000);   /* the screensaver drifts slowly: ~30 frames a second is plenty */
-        else if (s_only_alive && settings::get().local.refresh_120)
+        else if ((s_only_alive || s_adrift.on()) && settings::get().local.refresh_120)
             usleep(5000);    /* (at 120 Hz: every second refresh) */
         /* Once a minute, what the app holds (idle too): anything that only grows
          * shows here over a long session. Development builds only. */
