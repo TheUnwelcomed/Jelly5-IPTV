@@ -9,11 +9,25 @@
 #include "ui/screen.h"
 
 #include <iterator>
+#include <type_traits>
 
 namespace ui {
 namespace jelly {
 
 using gfx::Point;
+
+float drift(double t, uint32_t which)
+{
+    const auto value = [which](int64_t i) {
+        uint32_t h = (uint32_t)i * 2654435761u ^ which * 3266489917u;
+        h = (h ^ h >> 15) * 2246822519u;
+        h = (h ^ h >> 13) * 3266489917u;
+        return (float)((h ^ h >> 16) & 0xffffff) / 8388607.5f - 1;
+    };
+    const double f = std::floor(t);
+    const float a = value((int64_t)f), b = value((int64_t)f + 1);
+    return a + (b - a) * smoothstep((float)(t - f));
+}
 
 /* --- the jellyfish ------------------------------------------------------------------------ */
 
@@ -34,7 +48,7 @@ Vec Body::bell(float v, float angle, float drop) const
     return at + (round(angle) * (r * in) + up * (h * (1 + 0.09f * squeeze) - drop)) * unit + wobble * (v * v);
 }
 
-/* The tentacles as they are drawn on the stack's pages: from the rim down, and across at the
+/* The tentacles as they are in the drawing: from the rim down, and across at the
  * bends. */
 struct Trace {
     int n;
@@ -70,8 +84,7 @@ Vec Body::root_way(int rope) const
 
 float Body::length(int rope) const { return (rope < kTentacles ? kTraces[rope].end : 215) * unit; }
 
-/* A place on a rope, k nodes down, on a smooth curve through them. */
-static Vec on_rope(const Vec *p, float k)
+Vec on_rope(const Vec *p, float k)
 {
     const int i = std::max(0, std::min(kNodes - 2, (int)k));
     const float t = clamp01(k - (float)i), t2 = t * t, t3 = t2 * t;
@@ -79,7 +92,7 @@ static Vec on_rope(const Vec *p, float k)
     return (p[i] * 2 + (p[i + 1] - a) * t + (a * 2 - p[i] * 5 + p[i + 1] * 4 - d) * t2 + (p[i] * 3 - a - p[i + 1] * 3 + d) * t3) * 0.5f;
 }
 
-Strand strand_of(const View &view, const Vec *rope, int which, float unit, float straight, const Stand *console)
+Strand strand_of(const View &view, const Vec *rope, int which, float unit, float straight, const Stand *console, float fine)
 {
     Strand s;
     bool hidden[std::size(s.p)];
@@ -87,7 +100,7 @@ Strand strand_of(const View &view, const Vec *rope, int which, float unit, float
         if (s.n == (int)std::size(s.p))
             return;
         s.p[s.n] = view(p);
-        hidden[s.n++] = console && console->hides(p);
+        hidden[s.n++] = console && console->hides(p, view.eye);
     };
     if (which >= kTentacles) {
         for (int i = 0; i < 24; i++)
@@ -98,12 +111,12 @@ Strand strand_of(const View &view, const Vec *rope, int which, float unit, float
         const auto at = [&](float d, float aside) {
             const float k = d / t.end * (kNodes - 1);
             const Vec p = on_rope(rope, k), along = on_rope(rope, k + 0.3f) - on_rope(rope, k - 0.3f);
-            put(p + jelly::unit(cross(along, kEye)) * (aside * unit * (1 - straight)));
+            put(p + jelly::unit(cross(along, view.eye)) * (aside * unit * (1 - straight)));
         };
         float d = 0, aside = 0;
         for (int j = 0; j <= t.n; j++) {
             const float to = j < t.n ? t.bend[j][0] : t.end;
-            const int steps = std::max(1, (int)std::ceil((to - d) / 15));
+            const int steps = std::max(1, (int)std::ceil((to - d) / fine));
             for (int i = j ? 1 : 0; i <= steps; i++)
                 at(d + (to - d) * (float)i / (float)steps, aside);
             d = to;
@@ -198,7 +211,7 @@ void draw_bell(const Body &body, const View &view, float line, float glow)
     Point p[kRound + 1];
     const auto ribs = [&](bool near) {
         for (int i = 0; i < kRibs; i++) {
-            const float angle = lobe * (float)i, facing = dot(body.round(angle), kEye);
+            const float angle = lobe * (float)i, facing = dot(body.round(angle), view.eye);
             if ((facing > 0) != near)
                 continue;
             for (int j = 0; j <= 10; j++)
@@ -210,7 +223,7 @@ void draw_bell(const Body &body, const View &view, float line, float glow)
             int m = 0;
             for (int j = 0; j <= 32; j++) {
                 /* half the way round, on the near side or the far one */
-                const float to_eye = std::atan2(dot(body.b, kEye), dot(body.a, kEye)) - body.spin;
+                const float to_eye = std::atan2(dot(body.b, view.eye), dot(body.a, view.eye)) - body.spin;
                 p[m++] = view(body.bell(v, to_eye + (near ? 0 : kPi) + kPi * ((float)j / 32 - 0.5f)));
             }
             const uint32_t c = alpha(kRed, near ? 0.55f : 0.20f);
@@ -236,8 +249,7 @@ constexpr float kTurned = 0.62f, kTwist = 0.50f, kSlant = 0.34f;   /* how it sta
 
 static float twist_at(float y) { return kTurned + kTwist * (y / kHigh - 0.5f); }
 
-/* From a straight block to that body. */
-static Vec shaped(Vec p)
+Vec shaped(Vec p)
 {
     const float up = p.y / kHigh, slim = 1 - 0.07f * up, w = twist_at(p.y), c = std::cos(w), s = std::sin(w);
     const float x = p.x * slim, z = p.z * slim;
@@ -272,9 +284,9 @@ static float in_block(Vec q, float *x, float *z)
     return a * a * a * a + b * b * b * b;
 }
 
-bool Stand::hides(Vec p) const
+bool Stand::hides(Vec p, Vec to) const
 {
-    const Vec from = back(p - at) * (1 / scale), eye = back(kEye);
+    const Vec from = back(p - at) * (1 / scale), eye = back(to);
     if (size(from) > 90)
         return false;
     for (float t = 1.5f; t < 60; t += 2.5f) {
@@ -385,26 +397,134 @@ static void draw_wire(const Point *p, const float *facing, int n, bool near, flo
     }
 }
 
-void draw_console(const View &view, const Stand &stand, Vec lamp, float strength, float on, float line)
+/* It as it stands, seen from there: what both halves of the drawing need. */
+struct Console {
+    static constexpr int kRound = Shell::kRound, kAll = kRound * Shell::kRings + 1;
+    const View &view;
+    const Stand &stand;
+    float on, line;
+    const Shell &shell;
+    Point q[kAll], edge[96], middle;
+    float facing[kAll];
+    int ne;
+
+    Console(const View &v, const Stand &s, float on_, float line_);
+    Point on_it(float x, float y, float z) const { return view(stand(shaped({x, y, z}))); }
+    float faces(Vec way, bool near) const;
+    void wires(bool near) const;
+    void details(bool near) const;
+    void ring() const;
+    void glass(Vec lamp, float strength) const;
+};
+
+static const Shell &the_shell()
 {
     static const Shell shell = make_shell();
-    constexpr int kRound = Shell::kRound;
-    gfx::Tinted v[std::size(shell.p)];
-    Point q[std::size(shell.p)], edge[96];
-    float facing[std::size(shell.p)];
-    Vec n[std::size(shell.p)];
+    return shell;
+}
+
+Console::Console(const View &v, const Stand &s, float on_, float line_) : view(v), stand(s), on(on_), line(line_), shell(the_shell())
+{
     for (int i = 0; i < shell.count; i++) {
-        const Vec p = stand(shell.p[i]), to = lamp - p;
-        n[i] = stand.turned(shell.n[i]);
-        q[i] = view(p);
-        facing[i] = dot(n[i], kEye);
-        /* Lit by the jellyfish as it goes by, and from within; the edges catch more of it. */
+        q[i] = view(stand(shell.p[i]));
+        facing[i] = dot(stand.turned(shell.n[i]), view.eye);
+    }
+    ne = gfx::hull(q, shell.count, edge, 96);
+    middle = view(stand({0, kHigh * 0.5f, 0}));
+}
+
+/* How much of what lies on that side of it is seen: on the near side of the glass, or through it. */
+float Console::faces(Vec v, bool near) const
+{
+    const float w = twist_at(kHigh / 2), c = std::cos(w), s = std::sin(w);
+    const float f = dot(stand.turned({v.x * c + v.z * s, 0, v.z * c - v.x * s}), view.eye);
+    return near ? clamp01(f * 5) : 0.3f * clamp01(-f * 5);
+}
+
+void Console::wires(bool near) const
+{
+    Point p[kRound + 1];
+    float f[kRound + 1];
+    for (const int ring : {4, 6, 8}) {
+        for (int k = 0; k <= kRound; k++)
+            p[k] = q[ring * kRound + k % kRound], f[k] = facing[ring * kRound + k % kRound];
+        draw_wire(p, f, kRound + 1, near, line * (near ? 0.5f : 0.4f), alpha(kRed, (near ? 0.40f : 0.14f) + 0.15f * on));
+    }
+    for (const int k : {4, 16, 28, 40}) {   /* up its corners */
+        for (int r = 2; r < 13; r++)
+            p[r - 2] = q[r * kRound + k], f[r - 2] = facing[r * kRound + k];
+        draw_wire(p, f, 11, near, line * (near ? 0.75f : 0.4f), alpha(kBone, near ? 0.75f : 0.12f));
+    }
+}
+
+/* On one wide side the slot, pale as the jellyfish's arms are, and a few slits to breathe
+ * through; up a narrow one, and over the top, the light. What faces away is seen through
+ * the glass, fainter. */
+void Console::details(bool near) const
+{
+    const auto cut = [&](float z, float y0, float y1, float w, uint32_t c) {
+        Point p[9];
+        for (int i = 0; i < 9; i++)
+            p[i] = on_it(-kHalfW - 0.05f, y0 + (y1 - y0) * (float)i / 8, z);
+        gfx::stroke(p, 9, w, c, c);
+    };
+    const float wide = faces({-1, 0, 0}, near), narrow = faces({0, 0, 1}, near);
+    if (wide > 0) {
+        cut(4.5f, 12, 36, line * 0.8f, alpha(kBone, 0.9f * wide));
+        for (int i = 0; i < 4; i++)
+            cut(-4.6f - 2.2f * (float)i, 6, 11.5f, line * 0.4f, alpha(kRed, 0.8f * wide));
+    }
+    const uint32_t halo = alpha(kCore, 0.12f + 0.63f * on), c = gfx::mesh_mix(alpha(kCore, 0.75f), 0xffffd9dcu, on);
+    const float wider = 14 * stand.scale * view.size;
+    Point p[19];
+    const auto shine = [&](int n, float strength) {   /* the light about it, thinning out to both its ends */
+        gfx::Inked q[19];
+        for (int i = 0; i < n; i++) {
+            const float t = (float)i / (float)(n - 1);
+            q[i] = {p[i].x, p[i].y, wider, alpha(halo, strength * std::min(1.f, 5 * std::min(t, 1 - t)))};
+        }
+        gfx::line(q, n, false, true);
+    };
+    for (int i = 0; i < 18; i++)
+        p[i] = on_it(0, 5 + (kHigh - 6.5f) * (float)i / 17, kHalfD + 0.05f);
+    if (narrow > 0) {
+        shine(18, narrow);
+        gfx::stroke(p, 18, line * 0.8f, alpha(c, narrow), alpha(c, narrow));
+        draw_spot(p[0], line * 0.95f, alpha(c, narrow));
+    }
+    if (near) {
+        for (int i = 0; i < 12; i++)
+            p[i] = on_it(0, kHigh + 0.1f, (kHalfD - 0.8f) * (1 - 1.8f * (float)i / 11));
+        shine(12, 1);
+        gfx::stroke(p, 12, line * 0.8f, c, c);
+        draw_spot(p[11], line * 0.95f, c);
+    }
+}
+
+/* The ring it stands on. */
+void Console::ring() const
+{
+    Point foot[40];
+    for (int i = 0; i < (int)std::size(foot); i++) {
+        const float w = 2 * kPi * (float)i / (float)std::size(foot);
+        foot[i] = on_it(12.5f * std::cos(w), 0.4f, 20.5f * std::sin(w));
+    }
+    gfx::shape(foot, (int)std::size(foot), view(stand({0, 0.4f, 0})), alpha(kRed, 0.10f), alpha(kRed, 0.22f));
+    gfx::stroke(foot, (int)std::size(foot), line * 0.6f, alpha(kRed, 0.7f), alpha(kRed, 0.7f), true);
+}
+
+/* Its near side: lit by the jellyfish as it goes by, and from within; the edges catch more of it. */
+void Console::glass(Vec lamp, float strength) const
+{
+    gfx::Tinted v[kAll];
+    for (int i = 0; i < shell.count; i++) {
+        const Vec to = lamp - stand(shell.p[i]), n = stand.turned(shell.n[i]);
         const float near = strength / (1 + dot(to, to) / (1700 * stand.scale * stand.scale));
-        const float lit = near * std::max(0.f, 0.3f + 0.7f * dot(n[i], unit(to)));
+        const float lit = near * std::max(0.f, 0.3f + 0.7f * dot(n, unit(to)));
         const float rim = std::pow(1 - clamp01(std::fabs(facing[i])), 2.f), up = clamp01(shell.p[i].y / kHigh);
         v[i] = {q[i].x, q[i].y, alpha(gfx::mesh_mix(kRed, kCore, lit), 0.05f + 0.16f * up + 0.16f * rim + 0.62f * lit + 0.10f * on)};
     }
-    static uint16_t tri[std::size(shell.tri)];
+    static uint16_t tri[std::extent<decltype(Shell::tri)>::value];
     int m = 0;
     for (int i = 0; i + 2 < shell.ni; i += 3) {
         const int a = shell.tri[i], b = shell.tri[i + 1], c = shell.tri[i + 2];
@@ -413,83 +533,26 @@ void draw_console(const View &view, const Stand &stand, Vec lamp, float strength
         const float w = (q[b].x - q[a].x) * (q[c].y - q[a].y) - (q[b].y - q[a].y) * (q[c].x - q[a].x);
         tri[m++] = (uint16_t)a, tri[m++] = (uint16_t)(w >= 0 ? b : c), tri[m++] = (uint16_t)(w >= 0 ? c : b);
     }
-
-    /* The ring it stands on. */
-    Point foot[40];
-    for (int i = 0; i < (int)std::size(foot); i++) {
-        const float w = 2 * kPi * (float)i / (float)std::size(foot);
-        foot[i] = view(stand(shaped({12.5f * std::cos(w), 0.4f, 20.5f * std::sin(w)})));
-    }
-    gfx::shape(foot, (int)std::size(foot), view(stand({0, 0.4f, 0})), alpha(kRed, 0.10f), alpha(kRed, 0.22f));
-    gfx::stroke(foot, (int)std::size(foot), line * 0.6f, alpha(kRed, 0.7f), alpha(kRed, 0.7f), true);
-
-    /* On one wide side the slot, pale as the jellyfish's arms are, and a few slits to breathe
-     * through; up a narrow one, and over the top, the light. What faces away is seen through
-     * the glass, fainter. */
-    const auto on_it = [&](float x, float y, float z) { return view(stand(shaped({x, y, z}))); };
-    const auto faces = [&](Vec v, bool near) {   /* how much of it is seen, on that side of the glass */
-        const float w = twist_at(kHigh / 2), c = std::cos(w), s = std::sin(w);
-        const float f = dot(stand.turned({v.x * c + v.z * s, 0, v.z * c - v.x * s}), kEye);
-        return near ? clamp01(f * 5) : 0.3f * clamp01(-f * 5);
-    };
-    const auto details = [&](bool near) {
-        const auto cut = [&](float z, float y0, float y1, float w, uint32_t c) {
-            Point p[9];
-            for (int i = 0; i < 9; i++)
-                p[i] = on_it(-kHalfW - 0.05f, y0 + (y1 - y0) * (float)i / 8, z);
-            gfx::stroke(p, 9, w, c, c);
-        };
-        const float wide = faces({-1, 0, 0}, near), narrow = faces({0, 0, 1}, near);
-        if (wide > 0) {
-            cut(4.5f, 12, 36, line * 0.8f, alpha(kBone, 0.9f * wide));
-            for (int i = 0; i < 4; i++)
-                cut(-4.6f - 2.2f * (float)i, 6, 11.5f, line * 0.4f, alpha(kRed, 0.8f * wide));
-        }
-        const uint32_t halo = alpha(kCore, 0.12f + 0.63f * on), c = gfx::mesh_mix(alpha(kCore, 0.75f), 0xffffd9dcu, on);
-        const float wider = 14 * stand.scale;
-        Point p[19];
-        for (int i = 0; i < 18; i++)
-            p[i] = on_it(0, 5 + (kHigh - 6.5f) * (float)i / 17, kHalfD + 0.05f);
-        if (narrow > 0) {
-            gfx::stroke(p, 18, wider, alpha(halo, narrow), alpha(halo, narrow), false, true);
-            gfx::stroke(p, 18, line * 0.8f, alpha(c, narrow), alpha(c, narrow));
-            draw_spot(p[0], line * 0.95f, alpha(c, narrow));
-        }
-        if (near) {
-            for (int i = 0; i < 12; i++)
-                p[i] = on_it(0, kHigh + 0.1f, (kHalfD - 0.8f) * (1 - 1.8f * (float)i / 11));
-            gfx::stroke(p, 12, wider, halo, halo, false, true);
-            gfx::stroke(p, 12, line * 0.8f, c, c);
-            draw_spot(p[11], line * 0.95f, c);
-        }
-    };
-
-    /* The body: as the bell is, dark and red and seen through. */
-    const int ne = gfx::hull(q, shell.count, edge, 96);
-    const Point middle = view(stand({0, kHigh * 0.5f, 0}));
-    gfx::shape(edge, ne, middle, 0xc824070du, 0xb0100507u);
-    const auto wires = [&](bool near) {
-        Point p[kRound + 1];
-        float f[kRound + 1];
-        for (const int ring : {4, 6, 8}) {
-            for (int k = 0; k <= kRound; k++)
-                p[k] = q[ring * kRound + k % kRound], f[k] = facing[ring * kRound + k % kRound];
-            draw_wire(p, f, kRound + 1, near, line * (near ? 0.5f : 0.4f), alpha(kRed, (near ? 0.40f : 0.14f) + 0.15f * on));
-        }
-        for (const int k : {4, 16, 28, 40}) {   /* up its corners */
-            for (int r = 2; r < 13; r++)
-                p[r - 2] = q[r * kRound + k], f[r - 2] = facing[r * kRound + k];
-            draw_wire(p, f, 11, near, line * (near ? 0.75f : 0.4f), alpha(kBone, near ? 0.75f : 0.12f));
-        }
-    };
-    wires(false);
-    details(false);
     gfx::surface(v, shell.count, tri, m);
-    gfx::glow(middle, 15 * stand.scale, 25 * stand.scale, alpha(kCore, 0.16f + 0.34f * on));
-    wires(true);
-    gfx::stroke(q + 12 * kRound, kRound, line * 0.75f, alpha(kBone, 0.75f), alpha(kBone, 0.75f), true);   /* the edge of its top */
-    gfx::stroke(edge, ne, line * 0.9f, alpha(kBone, 0.92f), alpha(kBone, 0.92f), true);
-    details(true);
+}
+
+/* The body: as the bell is, dark and red and seen through. inside: what is in it. */
+void draw_console(const View &view, const Stand &stand, Vec lamp, float strength, float on, float line, void (*inside)(const View &, const Stand &, const void *), const void *with)
+{
+    const Console it(view, stand, on, line);
+    it.ring();
+    gfx::shape(it.edge, it.ne, it.middle, 0xc824070du, 0xb0100507u);
+    it.wires(false);
+    it.details(false);
+    if (inside)
+        inside(view, stand, with);
+    it.glass(lamp, strength);
+    const float k = view.size * stand.scale;
+    gfx::glow(it.middle, 15 * k, 25 * k, alpha(kCore, 0.16f + 0.34f * on));
+    it.wires(true);
+    gfx::stroke(it.q + 12 * Shell::kRound, Shell::kRound, line * 0.75f, alpha(kBone, 0.75f), alpha(kBone, 0.75f), true);   /* the edge of its top */
+    gfx::stroke(it.edge, it.ne, line * 0.9f, alpha(kBone, 0.92f), alpha(kBone, 0.92f), true);
+    it.details(true);
 }
 
 } // namespace jelly

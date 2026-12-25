@@ -24,28 +24,12 @@ namespace {
 constexpr float kInside = 0.66f, kEdge = 87;
 constexpr float kOver = 58;         /* holding the console, the middle of its rim is so far over the foot */
 constexpr float kUnit = 78 / kWide; /* its bell is 78 wide out there */
+constexpr float kOpen = 1.35f;      /* out in the open it lets its tentacles hang longer */
 
 float scale_at(float y, float from, float to) { return kInside + (1 - kInside) * smoothstep((y - from) / (to - from)); }
-float its_scale(Vec at) { return scale_at(at.y, 60, 135); }
-float box_scale(Vec at) { return scale_at(at.y, 4, 84); }
 
 float ease_to(float v, float to, float rate, float dt) { return v + (to - v) * (1 - std::exp(-rate * dt)); }
 float limit(float v, float a, float b) { return std::max(a, std::min(b, v)); }
-
-/* -1..1, going on by itself, smooth, and never the same twice: about one change for each 1
- * of t. which: another one. */
-float drift(double t, uint32_t which)
-{
-    const auto value = [which](int64_t i) {
-        uint32_t h = (uint32_t)i * 2654435761u ^ which * 3266489917u;
-        h = (h ^ h >> 15) * 2246822519u;
-        h = (h ^ h >> 13) * 3266489917u;
-        return (float)((h ^ h >> 16) & 0xffffff) / 8388607.5f - 1;
-    };
-    const double f = std::floor(t);
-    const float a = value((int64_t)f), b = value((int64_t)f + 1);
-    return a + (b - a) * smoothstep((float)(t - f));
-}
 
 /* A beat of its bell: pulled in quickly, let out slowly; and the push of it, while it is
  * pulled in, one over the whole of the beat. */
@@ -73,6 +57,9 @@ float Jelly::chance()
     m_seed ^= m_seed << 5;
     return (float)(m_seed >> 8) / 16777216.f;
 }
+
+float Jelly::its_scale(Vec at) const { return m_room.button ? scale_at(at.y, 60, 135) : 1; }
+float Jelly::box_scale(Vec at) const { return m_room.button ? scale_at(at.y, 4, 84) : 1; }
 
 Body Jelly::body(float k) const { return Body(m_at, m_up, kUnit * k, m_spin, squeeze_at(m_beat) * m_depth, m_wobble); }
 
@@ -167,7 +154,7 @@ void Jelly::beat(float dt)
         m_depth = (0.5f + 0.75f * m_effort) * between(0.8f, 1.2f) * (1 - 0.35f * m_asleep);
     }
     m_whirl *= std::exp(-1.1f * dt);
-    m_spin = std::fmod(m_spin + (0.16f + 0.1f * drift(m_now * 0.2, 71) + m_whirl) * dt, 2 * kPi);
+    m_spin = std::fmod(m_spin + ((0.16f + 0.1f * drift(m_now * 0.2, 71)) * (m_steady != 0 ? 0.f : 1.f) + m_whirl + m_steady) * dt, 2 * kPi);
 }
 
 /* Towards there, `pace` at most: what is missing of the speed that takes comes with its beats;
@@ -186,9 +173,11 @@ void Jelly::swim(Vec there, float pace, float sure, float eager, float dt)
         const float gain = 2.5f * eager * (sure + (1 - sure) * push_at(m_beat));
         m_speed = m_speed + m_push * (1 - std::exp(-gain * h));
         m_speed.y -= 9 * k * (1 - sure) * h;
-        /* it does not like to be past where it lives: the results are there, the keys above */
-        m_speed.x -= (std::max(0.f, m_at.x - 46) + std::min(0.f, m_at.x + 205)) * 16 * h;
-        m_speed.y -= std::max(0.f, m_at.y - 160) * 16 * h;
+        const float lift = m_lift * (1 - std::exp(-8 * h));
+        m_speed.y += lift, m_lift -= lift;
+        /* it does not like to be past where it lives */
+        m_speed.x -= (std::max(0.f, m_at.x - m_room.right) + std::min(0.f, m_at.x - m_room.left)) * 16 * h;
+        m_speed.y -= (std::max(0.f, m_at.y - m_room.high) + std::min(0.f, m_at.y - m_room.low)) * 16 * h;
         /* the water is never quite still */
         m_speed = m_speed + Vec{drift(m_now * 0.31, 1), drift(m_now * 0.27, 2) * 0.6f, drift(m_now * 0.29, 3)} * (11 * k * h);
         m_speed = at_most(m_speed, 420);
@@ -196,7 +185,7 @@ void Jelly::swim(Vec there, float pace, float sure, float eager, float dt)
         /* the button has a floor, for the lowest of its bell however it is turned */
         const float low = std::min(-39 * std::sqrt(std::max(0.f, 1 - m_up.y * m_up.y)), 47 * m_up.y) * k;
         const float floor = 1 - low + std::max(0.f, m_at.z * kSin / kCos - 4);
-        if (m_floor && m_at.y < floor) {
+        if (m_room.button && m_at.y < floor) {
             m_at.y = ease_to(m_at.y, floor, 14, h);
             m_speed.y = std::max(m_speed.y, m_speed.y * 0.5f);
         }
@@ -206,7 +195,8 @@ void Jelly::swim(Vec there, float pace, float sure, float eager, float dt)
         m_wobble = m_wobble + m_wobble_speed * h;
     }
     /* Never far off, whatever happened. */
-    m_at = {limit(m_at.x, -260, 140), limit(m_at.y, -20, 210), limit(m_at.z, -110, 110)};
+    m_at = {limit(m_at.x, m_room.left - 60, m_room.right + 90), limit(m_at.y, m_room.low - 50, m_room.high + 50),
+            limit(m_at.z, -110, m_room.button ? 110 : 150)};
 }
 
 /* Its top goes first: it leans into the way it swims, and only to get down fast turns over. */
@@ -229,17 +219,17 @@ void Jelly::trail(const Body &body, const Stand *box, float dt)
 {
     if (dt < 1e-4f)
         return;   /* (no time passed: no speed to be had from it) */
-    const bool button = box != nullptr, inside = button && m_at.y < 60;
+    const bool button = box && m_room.button, inside = button && m_at.y < 60;
     const int steps = std::max(1, (int)std::ceil(dt * 110));
     const float h = dt / (float)steps, k = body.unit / kUnit, keep = std::exp(-3.3f * h);
-    const float longer = 0.70f + 0.30f * smoothstep((k - kInside) / (1 - kInside));   /* (in the button it keeps them in) */
+    const float longer = !m_room.button ? kOpen : 0.70f + 0.30f * smoothstep((k - kInside) / (1 - kInside));   /* (in the button it keeps them in) */
     const float jet = push_at(m_beat) * m_depth;
     const Vec carried = box ? (box->at - m_box_was) * (1 / (float)steps) : Vec();
     for (int r = 0; r < kRopes; r++) {
         Vec *p = m_rope[r], *v = m_rope_speed[r];
         const Vec root = body.root(r), way = body.root_way(r), root_was = p[0];
-        const float rest = body.length(r) * longer / (kNodes - 1);
-        const bool grips = box && r < kTentacles && r != 2 && r != 5;
+        const float rest = (m_hung[r] > 0 ? m_hung[r] : body.length(r) * longer) / (kNodes - 1);
+        const bool grips = box && r < kTentacles && r != 2 && r != 5 && m_hung[r] <= 0;
         Vec goal[kNodes];
         float part[kNodes], grip[kNodes] = {};
         for (int j = 1; j < kNodes; j++)
@@ -265,7 +255,12 @@ void Jelly::trail(const Body &body, const Stand *box, float dt)
             for (int j = 1; j < kNodes; j++) {
                 const float t = (float)j / (kNodes - 1);
                 const uint32_t own = 100 + 16 * (uint32_t)r;
-                Vec a{0, -235 * k, 0};
+                Vec a{0, -235 * k * (m_hung[r] > 0 ? m_weight[r] : 1.f), 0};
+                if (m_spread > 0) {      /* outwards, and carried along */
+                    Vec out = p[j] - m_at;
+                    out = jelly::unit(out - m_up * dot(out, m_up));
+                    a = a * (1 - 0.93f * m_spread) + (out * 330 + cross(m_up, out) * (m_steady > 0 ? -70.f : 70.f)) * (m_spread * k);
+                }
                 a = a + Vec{drift(m_now * 0.55 + t * 0.9, own), 0.4f * drift(m_now * 0.5 + t * 0.9, own + 1), drift(m_now * 0.6 + t * 0.9, own + 2)} *
                             (190 * k * t * (1 - 0.6f * m_asleep));
                 a = a - body.up * (55 * k * jet * (1 - 0.5f * t));
@@ -302,8 +297,12 @@ void Jelly::trail(const Body &body, const Stand *box, float dt)
                     /* and not below it on the screen, in front of it either */
                     x[j].y = std::max(x[j].y, (x[j].z * kSin - 7) / kCos);
                 }
-                if (box && grip[j] < 0.5f)
-                    x[j] = box->clear(x[j]);
+                if (box && grip[j] < 0.5f && m_hung[r] <= 0) {
+                    /* out of the console's way: at once in the button; in the open, where that swims
+                     * through them, no faster than one can follow */
+                    const Vec out = box->clear(x[j]) - x[j];
+                    x[j] = x[j] + (button ? out : at_most(out, 230 * h));
+                }
                 v[j] = at_most((x[j] - p[j]) * (1 / h), 700);
                 p[j] = x[j];
             }
@@ -313,6 +312,12 @@ void Jelly::trail(const Body &body, const Stand *box, float dt)
 }
 
 /* --- what it does --------------------------------------------------------------------------- */
+
+Vec Jelly::somewhere()
+{
+    const Room &r = m_room;
+    return {between(r.left + 20, r.right - 20), between(r.low + 15, r.high - 10), between(-40, 50)};
+}
 
 void Jelly::ring_at(float x)
 {
@@ -324,11 +329,11 @@ void Jelly::begin(Act a)
 {
     if (a == LetGo || a == Drop) {
         m_box_is = a == LetGo ? Adrift : Falls;
-        m_box_level = kEdge + between(8, 24);
+        m_box_level = m_room.button ? kEdge + between(8, 24) : limit(m_box.y + between(-14, 14), m_room.low, m_room.high - 60);
         m_box_speed = m_speed * between(0.3f, 0.9f) + Vec{between(-14, 14), 0, 0};
         m_box_turning = (chance() < 0.5f ? 1 : -1) * between(0.35f, 1.7f);
         m_handled = m_now;
-        m_speed = m_speed + Vec{0, between(18, 50), 0};
+        m_lift = between(18, 50);
         begin(chance() < 0.5f ? Watch : Circle);
         return;
     }
@@ -338,6 +343,7 @@ void Jelly::begin(Act a)
     const float e = m_energy;
     m_side = chance() < 0.5f ? 1.f : -1.f;
     const bool in = m_box_is == Stands || m_box_is == Falls;   /* it is about the console, in the button */
+    const Room &r = m_room;
     switch (a) {
     case Circle: {
         const Vec d = m_at - m_box;
@@ -353,6 +359,7 @@ void Jelly::begin(Act a)
         m_left = chance() < 0.55f;   /* on it */
         m_to = {between(33, 44) * m_side, between(17, 23), between(-6, 16)};
         m_until = between(3.5f, 8) + 8 * (1 - e);
+        m_left = m_left || !r.button;
         break;
     case Peek:
         m_to = {limit(m_at.x + between(-45, 45), -84, 34), between(70, 80), between(-5, 15)};
@@ -368,7 +375,7 @@ void Jelly::begin(Act a)
         m_until = 24;
         break;
     case Tumble:
-        m_to = {m_at.x, std::min(m_at.y + between(16, 24), 150.f), m_at.z};
+        m_to = {m_at.x, std::min(m_at.y + between(16, 24), r.high - 10), m_at.z};
         m_way = -kPi / 2;
         m_lap = between(3.6f, 5.2f);
         m_until = 2 * kPi * (chance() < 0.25f + 0.3f * e ? 2.f : 1.f) / m_lap;
@@ -416,21 +423,22 @@ void Jelly::decide()
         all += w;
     };
     const float e = m_energy, without = clamp01((float)(m_now - m_handled) / 45);
-    const bool out = m_at.y > kEdge;
+    const bool out = m_at.y > kEdge, home = m_room.button;
     switch (m_box_is) {
     case Held:
         may(Carry, m_before == Carry ? 0.1f : 0.5f * e);
         may(LetGo, 0.9f);
-        may(Drop, m_box.x > -45 ? 0.55f : 0.f);
-        may(Bring, 0.45f + 0.5f * (1 - e));
+        may(Drop, home && m_box.x > -45 ? 0.55f : 0.f);
+        may(Bring, home ? 0.45f + 0.5f * (1 - e) : 0.f);
         break;
     case Adrift:
         may(Circle, 1);
         may(Watch, 0.5f);
         may(Poke, 0.35f + 0.7f * e);
+        may(Rest, home ? 0.f : 0.5f * (1 - e));
         may(Tumble, 0.35f * e);
         may(Roam, 0.3f * e);
-        may(Take, 0.25f + 1.6f * clamp01((float)(m_now - m_handled) / 25));
+        may(Take, m_box_kept ? 0.f : 0.25f + 1.6f * clamp01((float)(m_now - m_handled) / 25));
         break;
     case Falls:
     case Stands:
@@ -461,7 +469,7 @@ void Jelly::act(bool focused, float dt)
             begin(m_box_is == Held ? Carry : Take);
         m_stirred = m_now;
     } else if (m_for > m_until) {
-        if (m_asleep > 0.5f)
+        if (m_asleep > 0.5f || m_act == Led)
             m_until += 5;
         else
             decide();
@@ -475,7 +483,7 @@ void Jelly::act(bool focused, float dt)
     case Circle: {
         m_way += m_side * m_lap * dt * (1 + 0.25f * drift(m_now * 0.4, 21));
         const float wide = m_wide * (1 + 0.10f * drift(m_now * 0.3, 22)) * bk;
-        const bool in = m_box.y < 20;
+        const bool in = m_room.button && m_box.y < 20;
         there = Vec{m_box.x, m_box.y + (m_high + 5 * drift(m_now * 0.35, 23)) * (in ? 1.f : bk), 0} +
                 Vec{80 * wide * std::cos(m_way), 0, (in ? 50 : 62) * wide * std::sin(m_way)};
         if (in)
@@ -486,7 +494,7 @@ void Jelly::act(bool focused, float dt)
     case Rest:
         there = m_left ? m_box + Vec{0, 31, 0} : Vec{limit(m_box.x + m_to.x, -90, 52), m_to.y, m_to.z};
         there.y += 1.5f * drift(m_now * 0.2, 24);
-        pace = 34;
+        pace = m_room.button ? 34 : 48;
         break;
     case Peek:
         there = m_to;
@@ -541,7 +549,7 @@ void Jelly::act(bool focused, float dt)
                 break;
             }
             for (int i = 0; i < 6; i++) {   /* not just next to where it is */
-                m_to = {between(-190, 42), between(134, 158), between(-34, 34)};
+                m_to = m_room.button ? Vec{between(-190, 42), between(134, 158), between(-34, 34)} : somewhere();
                 if (std::fabs(m_to.x - m_at.x) > 60)
                     break;
             }
@@ -567,9 +575,9 @@ void Jelly::act(bool focused, float dt)
         break;
     case Watch:
         there = m_box + m_to;
-        if (m_box.y < 20)        /* (it stands in the button: from above) */
+        if (m_room.button && m_box.y < 20)        /* (it stands in the button: from above) */
             there = {limit(m_box.x + m_to.x * 0.8f, -120, 50), 150, m_to.z};
-        there.x = limit(there.x, -190, 45);
+        there.x = limit(there.x, m_room.left + 15, m_room.right - 1);
         pace = 80;
         if (m_now > m_glance_until - 0.2) {
             m_glance = unit(m_box - m_at) * 0.9f;
@@ -586,6 +594,7 @@ void Jelly::act(bool focused, float dt)
         wrap = off < (focused ? 18 : 13) && std::fabs(m_at.y - over.y) < (focused ? 24 : 16);
         if (m_wrap > 0.9f && m_box_is != Held) {
             m_box_is = Held;
+            m_box_kept = false;
             m_flash = 1;
             m_handled = m_now;
             begin(Carry);
@@ -605,7 +614,7 @@ void Jelly::act(bool focused, float dt)
                     m_until = 0;
                     break;
                 }
-                m_to = {between(-140, 14), between(147, 157), between(-20, 24)};
+                m_to = m_room.button ? Vec{between(-140, 14), between(147, 157), between(-20, 24)} : somewhere();
                 m_pace = between(48, 78) + 45 * e * chance();
                 m_wait = chance() < 0.35f ? between(0.3f, 1.4f) : 0.f;
             }
@@ -613,6 +622,12 @@ void Jelly::act(bool focused, float dt)
             pace = m_pace;
         }
         sure = 0.45f;
+        break;
+    case Led:
+        there = m_to;
+        pace = m_pace;
+        sure = 0.35f;
+        eager = m_eager;
         break;
     case Bring:
         there = {m_box_home, kOver * kInside, 0};
@@ -635,7 +650,7 @@ void Jelly::act(bool focused, float dt)
     swim(there, pace, sure, eager, dt);
     if (m_act != Tumble)
         turn(smoothstep(m_wrap), dt);
-    if ((before < kEdge) != (m_at.y < kEdge) && m_act != Dangle)
+    if (m_room.button && (before < kEdge) != (m_at.y < kEdge) && m_act != Dangle)
         ring_at(m_at.x);
 }
 
@@ -654,12 +669,22 @@ void Jelly::move_box(float dt)
             m_box_turning = ease_to(m_box_turning, 0.25f * drift(m_now * 0.2, 31) + 0.8f * m_whirl, 3, h);
             lean = limit(-m_speed.x * 0.0028f, -0.26f, 0.26f) + 0.05f * drift(m_now * 0.5, 32);
             stiff = 26, loose = 2.2f;
+            if (m_box_aims)
+                lean = m_box_place_lean, stiff = 20, loose = 7;
             break;
         }
         case Adrift:     /* it hangs in the water, turning, and is carried a little */
+            if (m_box_kept) {
+                m_box_speed = m_box_speed + (at_most(m_box_place - m_box, 60) * 2.6f - m_box_speed * 2.9f) * h;
+                const float whole = m_box_place_turn + 2 * kPi * std::round((m_box_turn - m_box_place_turn) / (2 * kPi));
+                m_box_turning = ease_to(m_box_turning, limit((whole - m_box_turn) * 1.5f, -1.4f, 1.4f), 3, h);
+                lean = m_box_place_lean + 0.03f * drift(m_now * 0.3, 36);
+                stiff = 12, loose = 5;
+                break;
+            }
             m_box_speed = m_box_speed * std::exp(-0.8f * h);
             m_box_speed.y += ((m_box_level + 4 * drift(m_now * 0.3, 33) - m_box.y) * 2.2f - m_box_speed.y * 1.6f) * h;
-            m_box_speed.x += (5 * drift(m_now * 0.15, 34) - std::max(0.f, m_box.x - 10) * 1.5f + std::max(0.f, -130 - m_box.x) * 1.5f) * h;
+            m_box_speed.x += (5 * drift(m_now * 0.15, 34) - std::max(0.f, m_box.x - m_room.right + 36) * 1.5f + std::max(0.f, m_room.left + 75 - m_box.x) * 1.5f) * h;
             m_box_speed.z += -m_box.z * 1.2f * h;
             m_box_turning = ease_to(m_box_turning, 0.3f * drift(m_now * 0.1, 35), 0.12f, h);
             lean = 0.24f * drift(m_now * 0.22, 36);
@@ -689,20 +714,22 @@ void Jelly::move_box(float dt)
             break;
         }
         m_box = m_box + m_box_speed * h;
-        m_box.y = std::max(m_box.y, 0.f);
+        if (m_room.button)
+            m_box.y = std::max(m_box.y, 0.f);
         m_box_leaning += ((lean - m_box_lean) * stiff - m_box_leaning * loose) * h;
-        m_box_lean = limit(m_box_lean + m_box_leaning * h, -0.5f, 0.5f);
+        m_box_lean = limit(m_box_lean + m_box_leaning * h, m_room.button ? -0.5f : -2.8f, m_room.button ? 0.5f : 2.8f);
         m_box_turn += m_box_turning * h;
     }
-    m_box = {limit(m_box.x, -220, 60), limit(m_box.y, 0, 170), limit(m_box.z, -60, 60)};
+    if (m_room.button)
+        m_box = {limit(m_box.x, -220, 60), limit(m_box.y, 0, 170), limit(m_box.z, -60, 60)};
     if (std::fabs(m_box_turn) > 4 * kPi)
         m_box_turn = std::fmod(m_box_turn, 2 * kPi);
-    if ((before < kEdge - 25) != (m_box.y < kEdge - 25))
+    if (m_room.button && (before < kEdge - 25) != (m_box.y < kEdge - 25))
         ring_at(m_box.x);
     const float on = m_box_is == Held ? 0.85f + 0.15f * drift(m_now * 1.3, 38)
                      : m_box_is == Stands ? 0.08f + 0.08f * drift(m_now * 0.4, 38)
                                           : 0.40f + 0.25f * drift(m_now * 0.9, 38);
-    m_on = ease_to(m_on, clamp01(on), 3, dt);
+    m_on = ease_to(m_on, std::max(clamp01(on), m_box_lit), 3, dt);
 }
 
 /* --- drawing it ----------------------------------------------------------------------------- */
@@ -745,7 +772,7 @@ void Jelly::draw_in_button(const gfx::Rect &button, bool focused, Point look, do
 {
     dt = std::min(dt, 0.05f);
     m_now = now;
-    m_floor = true;
+    m_room = Room();
     const bool first = !m_born;
     if (first) {
         wake_up(now);
@@ -817,6 +844,134 @@ void Jelly::draw_in_button(const gfx::Rect &button, bool focused, Point look, do
             ellipse(view(r.at), 16 + 56 * r.t, 1, 1.4f, alpha(kRed, 0.7f * (1 - r.t)));
     draw_it(view, it, &box, 1.7f * (0.4f + 0.6f * k));
     gfx::pop_opacity();
+}
+
+/* --- out in the open -------------------------------------------------------------------------- */
+
+void Jelly::draw_small(const View &from, float line)
+{
+    View view = from;
+    const Body it = body(1);
+    const Stand box(m_box, 1, m_box_turn, m_box_lean);
+    if (jelly::size(m_at - m_box) < 150) {     /* the two of them, */
+        view.mid = (m_at + m_box) * 0.5f;
+        draw_it(view, it, &box, line);
+        return;
+    }
+    view.mid = m_box;                          /* or each for itself */
+    draw_console(view, box, m_at, 0.1f, clamp01(m_on + m_flash), line);
+    view.mid = m_at;
+    draw_it(view, it, nullptr, line);
+}
+
+void Jelly::put(Vec at, double now, bool with_console)
+{
+    if (!m_born)
+        wake_up(now);
+    m_now = now;
+    m_room.button = false;
+    m_at = m_to = at;
+    m_speed = m_push = m_wobble = m_wobble_speed = Vec();
+    m_up = {0, 1, 0};
+    m_box = m_box_was = at - Vec{0, kOver, 0};
+    m_box_speed = Vec();
+    m_box_is = with_console ? Held : Adrift;
+    m_box_level = m_box.y;
+    m_wrap = with_console ? 1.f : 0.f;
+    const Body it = body(1);
+    for (int r = 0; r < kRopes; r++)
+        for (int j = 0; j < kNodes; j++)
+            m_rope[r][j] = it.root(r) + it.root_way(r) * ((m_hung[r] > 0 ? m_hung[r] : it.length(r) * kOpen) * (float)j / (kNodes - 1)), m_rope_speed[r][j] = Vec();
+}
+
+void Jelly::lead(Vec there, float pace, float eager)
+{
+    if (m_act != Led) {
+        begin(Led);
+        m_until = 1e6f;
+    }
+    m_to = there;
+    m_pace = pace;
+    m_eager = eager;
+}
+
+void Jelly::let_be()
+{
+    if (m_act == Led)
+        decide();
+}
+
+void Jelly::hand_over(Vec speed)
+{
+    if (m_box_is != Held)
+        return;
+    begin(LetGo);
+    m_box_speed = speed;
+}
+
+void Jelly::box_to(Vec foot, float turn, float lean)
+{
+    if (m_box_is == Held)
+        hand_over(m_box_speed);
+    m_box_kept = true;
+    m_box_place = foot;
+    m_box_place_turn = turn;
+    m_box_place_lean = lean;
+}
+
+void Jelly::look_at(Vec there, double until)
+{
+    m_glance = jelly::unit(there - m_at) * 1.1f;
+    m_glance_until = until;
+}
+
+void Jelly::tug(int rope, float where, Vec much)
+{
+    for (int j = 1; j < kNodes; j++) {
+        const float d = ((float)j / (kNodes - 1) - where) * 4;
+        m_rope_speed[rope][j] = m_rope_speed[rope][j] + much * std::exp(-d * d);
+    }
+}
+
+void Jelly::live(const Room &room, double now, float dt)
+{
+    dt = std::min(dt, 0.05f);
+    m_room = room;
+    m_room.button = false;
+    m_now = now;
+    mood(now, dt);
+    const float before = m_beat;
+    beat(dt);
+    if (before < 0.42f && m_beat >= 0.42f)       /* the beat's light is at its rim: on down some of them */
+        for (Light &l : m_light)
+            if ((l.wait > 0 || l.t >= 1) && chance() < 0.55f)
+                l = {0, between(0.35f, 0.75f), 0, false};
+    act(false, dt);
+    move_box(dt);
+    m_fan = std::fmod(m_fan + (0.6f + 13 * clamp01(m_on + m_flash)) * dt, 2 * kPi);
+    const Stand box = console();
+    trail(body(1), &box, dt);
+}
+
+void Jelly::draw_large(const View &view, const gfx::Texture *label, float label_in, const jelly::OnBell *name) const
+{
+    Shine s;
+    s.now = m_now;
+    s.awake = 1 - 0.55f * m_asleep;
+    const Body it = body(1);
+    s.glow = 0.55f + 0.35f * it.squeeze + 0.10f * drift(m_now * 0.7, 41) + 0.4f * m_flash;
+    s.wave = (m_beat - 0.08f) / 0.36f;
+    s.wound = m_wrap;
+    s.on = clamp01(m_on + m_flash);
+    s.fan = m_fan;
+    s.bare = m_bare;
+    s.label = label;
+    s.label_in = label_in;
+    s.name = name;
+    for (int i = 0; i < kTentacles; i++)
+        s.light[i] = m_light[i].wait > 0 ? 0 : m_light[i].up ? 1 - m_light[i].t : m_light[i].t;
+    const Stand box = console();
+    jelly::draw_large(view, it, m_rope, &box, s);
 }
 
 void Jelly::draw_alone(Point middle, float size_, float reach, bool asking, double now, float dt, float opacity)

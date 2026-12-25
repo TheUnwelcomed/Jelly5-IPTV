@@ -69,6 +69,16 @@ void stroke(const Point *p, int n, float width, uint32_t from, uint32_t to, bool
     mesh_stroke(s_mesh, p, n, closed, soft ? width / 2 : width, soft ? width / 2 : 0.55f, from, to);
     made(s_mesh);
 }
+void line(const Inked *p, int n, bool closed, bool soft)
+{
+    CHECK(n >= 2 && n <= kMeshPoints);
+    for (int i = 0; i < n; i++) {
+        seen(p[i].x, p[i].y);
+        CHECK(std::isfinite(p[i].width) && p[i].width >= 0);
+    }
+    mesh_line(s_mesh, p, n, closed, soft, 0.55f);
+    made(s_mesh);
+}
 void shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom)
 {
     CHECK(n >= 3 && n <= kMeshPoints);
@@ -90,6 +100,7 @@ void surface(const Tinted *p, int n, const uint16_t *triangles, int ni)
         CHECK(triangles[i] < n);
     s_draws++;
 }
+void picture(const Texture *, const Placed *, int, const uint16_t *, int) {}
 void push_opacity(float) { s_opacity++; }
 void pop_opacity() { s_opacity--; }
 } // namespace gfx
