@@ -12,7 +12,9 @@
 #include "app/i18n.h"
 #include "gfx/art.h"
 #include "gfx/gfx.h"
+#include "jelly5_vr.h"
 #include "nuvio_input.h"
+#include "ui/waiting.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1197,8 +1199,14 @@ void draw_tuning(const std::string &channel_id, const std::string &fallback_name
 
 void show_tuning(const std::string &channel_id, const std::string &fallback_name)
 {
+    const bool room = jelly5_vr_active() != 0;
+    if (!room)   /* Jelly5-IPTV, JELLY5_WAITING_V1 */
+        waiting::begin(waiting::channel(channel_id, fallback_name));
     gfx::begin_frame();
-    draw_tuning(channel_id, fallback_name, 1.f);
+    if (room)
+        draw_tuning(channel_id, fallback_name, 1.f);
+    else
+        waiting::draw(false);
     gfx::end_frame();
 }
 

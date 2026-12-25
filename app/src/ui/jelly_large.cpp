@@ -4,6 +4,7 @@
  *
  * JELLY5_ADRIFT_V1: jelly_large.h has what this is.
  */
+#include "ui/small_console.h"
 #include "ui/jelly_large.h"
 #include "gfx/gfx_vector.h"
 #include "ui/screen.h"
@@ -497,6 +498,11 @@ void draw_large_console(const View &view, const Stand &stand, Vec lamp, float st
     const float line = std::max(1.6f, 0.50f * view.near(stand.at) * stand.scale);
     const Works works{s.on, s.fan, line, s.now};
     draw_console(view, stand, lamp, strength, s.on, line, draw_works, &works);
+    if (s.gold >= 0) {                  /* JELLY5_FRIENDS_V1 */
+        gfx::push_plain();
+        draw_cartridge(view, stand, s.now, line, 1, s.gold);
+        gfx::pop_plain();
+    }
 }
 
 void draw_large(const View &view, const Body &body, const Vec (*rope)[kNodes], const Stand *box, const Shine &s)

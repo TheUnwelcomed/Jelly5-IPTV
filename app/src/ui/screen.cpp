@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/screen.h"
+#include "ui/sound.h"
 #include "ui/theme.h"
 #include "app/seerr_service.h"
 #include "app/i18n.h"
@@ -67,6 +68,8 @@ void Drop::to(const gfx::Rect &abs, int key, float ox, float oy)
 {
     const gfx::Rect r{abs.x - ox, abs.y - oy, abs.w, abs.h};
     m_ox = ox, m_oy = oy;
+    if (key != m_key || !m_shown)
+        sound::focus_at(abs.x + abs.w / 2, abs.y + abs.h / 2);     /* Jelly5-IPTV, JELLY5_SOUND_V1 */
     if (!m_shown || !m_placed) {   /* appearing: in place, popping in */
         m_x = r.x, m_y = r.y, m_w = r.w, m_h = r.h;
         m_vx = m_vy = m_vw = m_vh = 0;
@@ -241,8 +244,9 @@ float draw_pad_hint(float x, float cy, PadButton b, const std::string &label, fl
     case PadButton::L1:
     case PadButton::R1:
     case PadButton::L2:
-    case PadButton::R2: {
-        const char *t = b == PadButton::L1 ? "L1" : b == PadButton::R1 ? "R1" : b == PadButton::L2 ? "L2" : "R2";
+    case PadButton::R2:
+    case PadButton::R3: {
+        const char *t = b == PadButton::L1 ? "L1" : b == PadButton::R1 ? "R1" : b == PadButton::L2 ? "L2" : b == PadButton::R2 ? "R2" : "R3";
         const gfx::TextStyle ts{gfx::Bold, d * 0.5f};
         w = gfx::text_width(t, ts) + d * 0.7f;
         gfx::fill({x, cy - r, w, d}, disc, r);
@@ -262,7 +266,7 @@ float pad_hint_width(PadButton b, const std::string &label, float size)
         w = size * 1.5f;
     else if (b == PadButton::Touchpad)
         w = size * 1.7f;
-    else if (b == PadButton::L1 || b == PadButton::R1 || b == PadButton::L2 || b == PadButton::R2)
+    else if (b == PadButton::L1 || b == PadButton::R1 || b == PadButton::L2 || b == PadButton::R2 || b == PadButton::R3)
         w = gfx::text_width("L1", {gfx::Bold, size * 0.5f}) + size * 0.7f;
     return label.empty() ? w : w + 10 + gfx::text_width(label, {gfx::Medium, size * 0.72f});
 }
@@ -444,6 +448,23 @@ static uint32_t blurhash_colour(const std::string &hash)
     return 0xff000000u | (v & 0xffffffu);
 }
 
+/* Its pictures, for a screen: one without letters on it, if there is one. */
+static World::Title title_of(jf::Client &c, const jf::Item &it)
+{
+    World::Title t;
+    t.poster = it.external() ? it.ext.poster : poster_url(c, it, 480);
+    t.poster_hash = it.external() ? std::string() : poster_blurhash(it);
+    if (it.external())
+        t.wide = it.ext.backdrop;
+    else if (it.type == "Episode" && !it.primary_tag.empty())
+        t.wide = c.image_url(it.id, "Primary", it.primary_tag, 960), t.wide_hash = it.primary_blurhash;
+    else if (!it.backdrop_tag.empty())
+        t.wide = c.image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, 960), t.wide_hash = it.backdrop_blurhash;
+    else if (!it.thumb_tag.empty())
+        t.wide = c.image_url(it.thumb_owner, "Thumb", it.thumb_tag, 960), t.wide_hash = it.thumb_blurhash;
+    return t;
+}
+
 void draw_poster(jf::Client &c, const jf::Item &it, const gfx::Rect &base, float lift, float opacity)
 {
     const float k = 1.f + 0.1f * lift;
@@ -454,6 +475,8 @@ void draw_poster(jf::Client &c, const jf::Item &it, const gfx::Rect &base, float
         theme::eye_on(r);
         if (uint32_t of = blurhash_colour(poster_blurhash(it)))
             theme::eye_colour(of);
+        if (theme::wants_title())           /* JELLY5_CINEMA_V1 */
+            theme::eye_title(title_of(c, it));
     }
     theme::chosen(r, 14 * k, lift, opacity, true);
     gfx::push_bright(lift);
@@ -516,11 +539,12 @@ void draw_poster(jf::Client &c, const jf::Item &it, const gfx::Rect &base, float
      * album's artist or an episode's series on a second line. */
     const uint32_t tc = lift > 0.5f ? kText : kText2;
     const bool focused = lift > 0.5f;
-    marquee_text(r.x, r.y + r.h + 34, it.name, {gfx::SemiBold, 20, r.w}, alpha(tc, opacity), focused);
+    const float under = r.y + r.h + theme::under_chosen(lift);      /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    marquee_text(r.x, under + 34, it.name, {gfx::SemiBold, 20, r.w}, alpha(tc, opacity), focused);
     const std::string &sub = it.type == "MusicAlbum" ? it.album_artist : it.type == "Episode" ? it.series_name
                                                                                               : std::string();
     if (!sub.empty())
-        marquee_text(r.x, r.y + r.h + 60, sub, {gfx::Medium, 18, r.w}, alpha(kText3, opacity), focused);
+        marquee_text(r.x, under + 60, sub, {gfx::Medium, 18, r.w}, alpha(kText3, opacity), focused);
 }
 
 const char *seerr_status_label(int status, bool full)

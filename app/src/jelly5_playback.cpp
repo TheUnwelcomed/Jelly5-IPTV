@@ -13,6 +13,7 @@
 #include "app/transcode_why.h"
 #include "app/livetv.h"
 #include "ui/livetv.h"
+#include "ui/waiting.h"
 #include "app/track_memory.h"
 #include "app/spawn.h"
 #include "jf/json_num.h"
@@ -1613,9 +1614,11 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
              * (the player's loading veil then carries the same screen on). */
             if (chain > 0)
                 ui::show_tuning(item.id, item.name);
-            jelly5_wait_reports(3000);   /* the last channel's stream closed before this one opens */
-            if (retry_now)
-                usleep(1500 * 1000);   /* LIVERETRY_V1: the server a moment to let the failed try go */
+            ui::waiting::meanwhile([&] {   /* (JELLY5_WAITING_V1: here and below, what is on the screen goes on) */
+                jelly5_wait_reports(3000);   /* the last channel's stream closed before this one opens */
+                if (retry_now)
+                    usleep(1500 * 1000);   /* LIVERETRY_V1: the server a moment to let the failed try go */
+            });
         }
         /* Innstillinger, Direkte-TV: Pakk om på serveren (JELLY5_LIVEREMUX_V1, V2): the channel
          * as the server's HLS, its video copied, instead of the server's raw live stream:
@@ -1661,18 +1664,26 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             ask.push_back([&] { client.media_extras(item.id, early_of, &early.chapters, &early.trickplay); });
             ask.push_back([&] { early.segments = client.segments(item.id); });
         }
-        if (ask.size() == 1)
-            ask[0]();
-        else if (!ask.empty())
-            jelly5::run_all(std::move(ask));
+        const auto all = [&ask] {
+            if (ask.size() == 1)
+                ask[0]();
+            else if (!ask.empty())
+                jelly5::run_all(std::move(ask));
+        };
+        if (item.type != "Audio" && !ask.empty())
+            ui::waiting::meanwhile(all);
+        else
+            all();
         if (!answered && remux) {   /* V4: the server's remux could not be asked for: the channel directly */
             evo_bt("jelly5: the server's remux could not be asked for: %s - %s directly", client.last_error().c_str(),
                    item.name.c_str());
             remux_failed(item.id);
             remux = false;
             pb = jf::Playback();
-            answered = client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
-                                            std::string(), channel, item.media_source_id, false);
+            ui::waiting::meanwhile([&] {
+                answered = client.playback_info(item.id, item.position_ticks, -1, -2, &pb, (int64_t)mbps * 1000000,
+                                                std::string(), channel, item.media_source_id, false);
+            });
         }
         if (!answered) {
             *error = remux || refused.empty() ? client.last_error() : refused;
@@ -1880,10 +1891,13 @@ static bool play_chain_tracks(jf::Client &client, jf::Item item, std::vector<jf:
             int s0 = 0, e0 = 0;
             std::string to;
             if (stopped.live && (next_from_result(result, &s0, &e0, &to) || action_from_result(result) == "remux" ||
-                                 action_from_result(result) == "direct" || action_from_result(result) == "retry"))
-                report();
-            else if (!jelly5::spawn(report))
+                                 action_from_result(result) == "direct" || action_from_result(result) == "retry")) {
+                if (channel)
+                    ui::show_tuning(to.empty() ? item.id : to, to.empty() ? item.name : std::string());
+                ui::waiting::meanwhile(report);
+            } else if (!jelly5::spawn(report)) {
                 report();   /* no thread: tell the server here, the menus wait a moment */
+            }
         }
         evo_bt("jelly5: playback done at %.1f s: %s", pos, result.c_str());
         remember_tracks(client, item, result);

@@ -746,7 +746,9 @@ void Library::draw(double now, float dt)
     /* Grid scroll. */
     const int row = m_in_pills ? 0 : m_index / kCols;
     const bool sq = square();
-    const float pitch = sq ? 360.f : kRowPitch, tile_h = sq ? kPosterW : kPosterH;
+    /* Jelly5-IPTV, JELLY5_ROOM_V1: with a theme they are smaller, and there is more water between them */
+    const theme::Block b = theme::block(kPosterW, sq ? kPosterW : kPosterH, kColGap, (float)kCols / (kCols - 1));
+    const float pitch = (sq ? 360.f : kRowPitch) - 0.5f * b.less, tile_h = b.h;
     /* The focused row comes up near the top (whole, with the next row peeking below);
      * the first row stays under the header. */
     m_scroll.to(row > 0 ? (float)row * pitch - 60.f : 0.f);
@@ -887,7 +889,7 @@ void Library::draw(double now, float dt)
             if ((pass == 0) == f)
                 continue;   /* focused poster last, over its neighbours */
             const float lift = m_lifts.step(items[i].id, f, dt, &m_animating);
-            const gfx::Rect tile{kPad + c * (kPosterW + kColGap), y, kPosterW, tile_h};
+            const gfx::Rect tile{kPad + c * (b.w + b.gap), y, b.w, tile_h};
             draw_poster(m_client, items[i], tile, lift, 1.f);
             if (f) {
                 const float k = 1.f + 0.1f * lift;

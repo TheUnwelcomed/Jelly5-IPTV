@@ -12,12 +12,13 @@
 #include "ui/theme.h"
 
 #include <string>
+#include <vector>
 
 namespace ui {
 
 class ThemeScreen : public Screen {
 public:
-    enum Row { When, From, To, NeonLight, SignText, Life, Mood, Dim, Tube, Seasons, LightBar, Alone, Rows };
+    enum Row { When, From, To, NeonLight, SignText, Life, Mood, Friends, Cartridge, Music, Sounds, Blocks, Dim, Tube, Seasons, LightBar, Alone, Rows };
 
     ThemeScreen();
     ~ThemeScreen() override;            /* nothing is tried on any more; the keyboard's callback points here */
@@ -32,6 +33,8 @@ private:
     std::string value(Row r) const;
     void keep();                        /* what is chosen: at once, and in the settings */
     gfx::Rect window_at(int i) const;
+    static std::vector<Row> rows();     /* those there are: not everybody has all of them */
+    Row row() const;                    /* the one the focus is on */
 
     theme::Choice m_choice;
     int m_window = 0, m_row = 0;

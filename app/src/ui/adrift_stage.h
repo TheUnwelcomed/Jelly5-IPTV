@@ -157,6 +157,8 @@ public:
     virtual bool input(Stage &, uint32_t) { return false; }        /* a button that is the scene's own */
     virtual const gfx::Tone *tone() const { return nullptr; }      /* its own colours; null: those of the theme's jellyfish */
     virtual bool ground(const Stage &) { return false; }           /* it has drawn a place of its own */
+    virtual bool ended(const Stage &) const { return false; }      /* it has shown all it has: another may come */
+    virtual bool busy(const Stage &) const { return false; }       /* the viewer is at it: not now */
 };
 
 std::unique_ptr<Scene> make_scene(Adrift::Kind kind);
@@ -164,6 +166,9 @@ std::unique_ptr<Scene> make_golden();
 std::unique_ptr<Scene> make_on_air();
 std::unique_ptr<Scene> make_torch();
 std::unique_ptr<Scene> make_arcade();
+std::unique_ptr<Scene> make_evening();
+/* For who wants to look at one part of it alone (previews and tests): 0.. , -1: as it comes. */
+extern int evening_only;
 
 /* Up from below the stage, its console in its tentacles; */
 void comes_up(Stage &s);

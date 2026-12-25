@@ -82,6 +82,7 @@ public:
     void spread(float much) { m_spread = much; }           /* its tentacles thrown outwards, 0..1 */
     Vec at() const { return m_at; }
     Vec up() const { return m_up; }
+    float cartridge = -1;                                  /* the golden one, in its console's slot: jelly::Shine::gold */
     float beats() const { return m_beat; }                 /* where in a beat it is, 0..1, */
     float depth() const { return m_depth; }                /* and how deep a one */
     jelly::Stand console() const { return jelly::Stand(m_box, 1, m_box_turn, m_box_lean); }

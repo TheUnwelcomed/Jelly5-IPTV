@@ -768,6 +768,8 @@ std::unique_ptr<Scene> make_scene(Adrift::Kind kind)
         return make_torch();
     case Adrift::Arcade:
         return make_arcade();
+    case Adrift::Evening:
+        return make_evening();
     default:
         return std::make_unique<OrbitScene>();
     }

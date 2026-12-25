@@ -108,6 +108,11 @@ std::vector<jf::Person> cast_of(const jf::Detail &d)
 }
 
 /* Horizontal row scroll: the focused card at the left edge until the row ends. */
+/* Jelly5-IPTV, JELLY5_ROOM_V1: with a theme they are smaller, and there is more water between them */
+theme::Block ep_block() { return theme::block(kEpW, kEpH, kEpGap, 0.55f, 0.80f); }
+theme::Block sim_block() { return theme::block(kSimW, kSimH, kSimGap); }
+theme::Block cast_block() { return theme::block(kCastD, kCastD, kCastGap, 0.8f, 0.76f); }
+
 float row_target(int index, int count, float card_w, float gap)
 {
     const float max_scroll = std::max(0.f, count * (card_w + gap) - gap - (gfx::W - 2 * kPad));
@@ -330,7 +335,7 @@ void Detail::season_moved()
     for (size_t i = 0; i < m_eps.size(); i++)
         if (m_view.have_target && m_eps[i].id == m_view.target.id)
             m_episode = (int)i;
-    m_scroll[Episodes].snap(row_target(m_episode, (int)m_eps.size(), kEpW, kEpGap));
+    m_scroll[Episodes].snap(row_target(m_episode, (int)m_eps.size(), ep_block().w, ep_block().gap));
 }
 
 std::vector<Detail::Zone> Detail::zones() const
@@ -432,7 +437,7 @@ float Detail::zone_top(Zone z) const
             continue;
         if (k == z)
             return y;
-        y += k == Seasons ? kSeasonsH : k == Episodes ? kEpisodesH : k == Extras ? kExtrasH : k == Cast ? kCastH : kSimilarH;
+        y += k == Seasons ? kSeasonsH : k == Episodes ? kEpisodesH - 0.6f * ep_block().less : k == Extras ? kExtrasH - 0.6f * sim_block().less : k == Cast ? kCastH - 0.6f * cast_block().less : kSimilarH - 0.6f * sim_block().less;
     }
     return y;
 }
@@ -943,9 +948,10 @@ void Detail::draw_sections(float dt)
     /* Episodes: stills with title, runtime and overview. */
     if (!m_eps.empty()) {
         const float y = zone_top(Episodes) - off;
-        m_scroll[Episodes].to(row_target(m_episode, (int)m_eps.size(), kEpW, kEpGap));
+        m_scroll[Episodes].to(row_target(m_episode, (int)m_eps.size(), ep_block().w, ep_block().gap));
         if (m_scroll[Episodes].step(dt, 12.f))
             m_animating = true;
+        const float kEpW = ep_block().w, kEpH = ep_block().h, kEpGap = ep_block().gap;
         if (vis(y, kEpisodesH)) {
             for (int pass = 0; pass < 2; pass++)
                 for (size_t i = 0; i < m_eps.size(); i++) {
@@ -961,7 +967,9 @@ void Detail::draw_sections(float dt)
                     const gfx::Rect r{x - kEpW * (k - 1) / 2, y - kEpH * (k - 1) / 2, kEpW * k, kEpH * k};
                     if (lift > 0.01f)
                         gfx::shadow(r, 14 * k, 26, 0.3f * lift, 10 * lift);
+                    theme::chosen(r, 14 * k, lift, 1, true);        /* Jelly5-IPTV, JELLY5_THEMES_V1: here and below */
                     art::draw(r, landscape_url(m_client, e, 640), e.primary_blurhash, 640, 360, 14 * k);
+                    theme::chosen(r, 14 * k, lift, 1, false);
                     if (e.played_percent > 0 && e.played_percent < 100) {
                         gfx::fill({r.x + 18, r.y + r.h - 22, r.w - 36, 6}, 0x47ffffffu, 3);
                         gfx::fill({r.x + 18, r.y + r.h - 22, (r.w - 36) * (float)(e.played_percent / 100), 6},
@@ -985,9 +993,10 @@ void Detail::draw_sections(float dt)
     /* Extras: landscape cards, Cross plays. */
     if (!m_view.extras.empty()) {
         const float y = zone_top(Extras) - off;
-        m_scroll[Extras].to(row_target(m_extra, (int)m_view.extras.size(), kSimW, kSimGap));
+        m_scroll[Extras].to(row_target(m_extra, (int)m_view.extras.size(), sim_block().w, sim_block().gap));
         if (m_scroll[Extras].step(dt, 12.f))
             m_animating = true;
+        const float kSimW = sim_block().w, kSimH = sim_block().h, kSimGap = sim_block().gap;
         if (vis(y, kExtrasH)) {
             gfx::text(kPad, y + 30, T("Ekstramateriale"), {gfx::Bold, 30}, 0xebffffffu);
             for (int pass = 0; pass < 2; pass++)
@@ -1004,6 +1013,7 @@ void Detail::draw_sections(float dt)
                     const gfx::Rect r{x - kSimW * (k - 1) / 2, cy - kSimH * (k - 1) / 2, kSimW * k, kSimH * k};
                     if (lift > 0.01f)
                         gfx::shadow(r, 14 * k, 26, 0.3f * lift, 10 * lift);
+                    theme::chosen(r, 14 * k, lift, 1, true);
                     /* Its own still, else the title's backdrop. */
                     const jf::Item &it = m_view.item;
                     if (!e.primary_tag.empty())
@@ -1012,6 +1022,7 @@ void Detail::draw_sections(float dt)
                     else
                         art::draw(r, m_client.image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, 640),
                                   it.backdrop_blurhash, 640, 360, 14 * k);
+                    theme::chosen(r, 14 * k, lift, 1, false);
                     marquee_text(x, cy + kSimH + 40, e.name, {gfx::SemiBold, 21, kSimW}, focus ? kText : kText2, focus);
                 }
         }
@@ -1021,9 +1032,10 @@ void Detail::draw_sections(float dt)
     const std::vector<jf::Person> cast = cast_of(m_view.detail);
     if (!cast.empty()) {
         const float y = zone_top(Cast) - off;
-        m_scroll[Cast].to(row_target(m_cast, (int)cast.size(), kCastD, kCastGap));
+        m_scroll[Cast].to(row_target(m_cast, (int)cast.size(), cast_block().w, cast_block().gap));
         if (m_scroll[Cast].step(dt, 12.f))
             m_animating = true;
+        const float kCastD = cast_block().w, kCastGap = cast_block().gap;
         if (vis(y, kCastH)) {
             gfx::text(kPad, y + 30, T("Skuespillere og crew"), {gfx::Bold, 30}, 0xebffffffu);
             for (size_t i = 0; i < cast.size(); i++) {
@@ -1055,9 +1067,10 @@ void Detail::draw_sections(float dt)
     /* More like this: landscape cards that open their own page. */
     if (!m_view.similar.empty()) {
         const float y = zone_top(Similar) - off;
-        m_scroll[Similar].to(row_target(m_similar, (int)m_view.similar.size(), kSimW, kSimGap));
+        m_scroll[Similar].to(row_target(m_similar, (int)m_view.similar.size(), sim_block().w, sim_block().gap));
         if (m_scroll[Similar].step(dt, 12.f))
             m_animating = true;
+        const float kSimW = sim_block().w, kSimH = sim_block().h, kSimGap = sim_block().gap;
         if (vis(y, kSimilarH)) {
             gfx::text(kPad, y + 30, m_view.item.type == "BoxSet" ? T("I denne samlingen") : T("Mer som dette"),
                       {gfx::Bold, 30}, 0xebffffffu);
@@ -1075,7 +1088,9 @@ void Detail::draw_sections(float dt)
                     const gfx::Rect r{x - kSimW * (k - 1) / 2, y + 56 - kSimH * (k - 1) / 2, kSimW * k, kSimH * k};
                     if (lift > 0.01f)
                         gfx::shadow(r, 14 * k, 26, 0.3f * lift, 10 * lift);
+                    theme::chosen(r, 14 * k, lift, 1, true);
                     art::draw(r, landscape_url(m_client, s, 640), landscape_blurhash(s), 640, 360, 14 * k);
+                    theme::chosen(r, 14 * k, lift, 1, false);
                     if (lift > 0.01f)
                         marquee_text(r.x, r.y + r.h + 36, s.name, {gfx::SemiBold, 22, r.w}, alpha(kText, lift), focus);
                 }

@@ -13,6 +13,7 @@
 #include "ui/brood.h"
 #include "ui/jelly_draw.h"
 #include "ui/screen.h"
+#include "ui/small_console.h"
 
 #include <algorithm>
 #include <cmath>
@@ -39,17 +40,18 @@ struct Mote {
 
 /* Something large. t: 0 its nose .. 1 its tail; how far its back and its belly are from its middle
  * there, in its lengths. */
-float back_of(float t) { return 0.115f * std::pow(std::sin(kPi * std::pow(clamp01(t * 0.97f + 0.02f), 0.55f)), 0.9f) * (1 - 0.35f * t); }
-float belly_of(float t) { return 0.105f * std::pow(std::sin(kPi * std::pow(clamp01(t * 0.98f + 0.015f), 0.48f)), 0.8f) * (1 - 0.55f * t); }
+float back_of(float t) { return 0.115f * std::pow(std::max(0.f, std::sin(kPi * std::pow(clamp01(t * 0.97f + 0.02f), 0.55f))), 0.9f) * (1 - 0.35f * t); }
+float belly_of(float t) { return 0.105f * std::pow(std::max(0.f, std::sin(kPi * std::pow(clamp01(t * 0.98f + 0.015f), 0.48f))), 0.8f) * (1 - 0.55f * t); }
 
 class AbyssWorld : public World {
 public:
     void live(const See &s) override
     {
-        static const int kMany[3] = {0, 5, 10}, kSmall[3] = {2, 4, 6};
+        static const int kMany[3] = {0, 7, friends::kMost}, kSmall[3] = {2, 4, 6};
         static const float kLively[3] = {0.1f, 0.45f, 0.9f};
         const int life = std::max(0, std::min(2, s.life)), mood = std::max(0, std::min(2, s.mood));
-        m_brood.set(s.window ? kSmall[life] : kMany[life], kLively[mood]);
+        m_brood.set(s.window ? kSmall[life] : kMany[life], kLively[mood], !s.window);
+        m_sea.look(s);
         if (m_motes.empty()) {
             m_seed ^= (uint32_t)(int64_t)(s.now * 1e6) | 1;
             m_sea.room = {40, 80, 1840, 930};
@@ -66,11 +68,12 @@ public:
             m_next = s.now + (s.window ? 3 : 25 + 40 * chance());
         }
         const float dt = s.dt;
-        m_sea.quiet = s.quiet;
-        m_sea.chosen = s.eye, m_sea.chosen_since = s.eye_since;
-        const float h = s.hour < 12 ? s.hour + 24 : s.hour;
-        m_sea.late = 0.6f * clamp01((h - 23.5f) / 1.5f) * clamp01((30 - h) / 1.5f);
+        m_sea.late *= 0.6f;                 /* (it is always night down here) */
+        m_sea.lure = {kLure.x, kLure.y - 60};
         m_brood.live(m_sea, s.now, dt);
+        if (s.food)
+            for (const int i : m_brood.eaten())
+                s.food->erase(s.food->begin() + i);
 
         /* what moves the water: the viewer... */
         const Point eye{s.eye.x + s.eye.w / 2, s.eye.y + s.eye.h / 2};
@@ -97,7 +100,7 @@ public:
             const float push = o.beat > 0.03f && o.beat < 0.33f ? std::sin(kPi * (o.beat - 0.03f) / 0.30f) * o.depth : 0, S = o.s();
             if (push < 0.05f || o.z < 0.2f)
                 continue;
-            const Point down{-std::sin(o.angle), std::cos(o.angle)}, jet{o.at.x + down.x * 0.6f * S, o.at.y + down.y * 0.6f * S};
+            const Point down{-o.up.x, o.up.y}, jet{o.at.x + down.x * 0.6f * S, o.at.y + down.y * 0.6f * S};
             for (Mote &m : m_motes) {
                 const Point d{m.at.x + m.off.x - jet.x, m.at.y + m.off.y - jet.y};
                 const float l = std::hypot(d.x, d.y);
@@ -122,6 +125,7 @@ public:
                 m_next = s.now + (s.window ? 14 : 110) + (s.window ? 10 : 160) * chance();
             }
         }
+        m_flow += 42.0 * s.tide.current * dt, m_flow = std::fmod(m_flow, 1e6);
         const float hold = std::exp(-1.7f * dt), fade = std::exp(-0.85f * dt), back = 0.55f * dt;
         for (Mote &m : m_motes) {
             m.v.x *= hold, m.v.y *= hold;
@@ -142,12 +146,28 @@ public:
         plankton(s, strength * calm);
         if (m_large >= 0)
             large(s, strength * calm);
-        m_brood.draw(kInks, 5, Brood::Far, strength * calm);
+        else if (s.tide.passing.what != Tides::Passing::Nobody && !s.window) {
+            /* JELLY5_TIDES_V1: the others that go by are seen by what they are drawn round with */
+            static const uint32_t kLight[Tides::Passing::Whats] = {0, 0xff2fb6ffu, 0xff5a8cffu, 0xff34ffc2u, 0xffb8d8ffu, 0xffff6a9cu, 0xff7ae4ffu, 0xff46d8ffu, 0xffff7a5cu, 0xffffc25au};
+            const uint32_t c = kLight[s.tide.passing.what];
+            m_whale.clear();
+            draw_passing(m_whale, s.tide.passing, {0, 120, gfx::W, 700}, 0xff000000u, 0xff000000u, s.now, c);
+            gfx::push_light();
+            m_whale.draw(0, 0, strength * calm * (0.34f + 0.12f * drift(s.now * 0.6, 7710)));
+            gfx::pop_light();
+        }
+        if (s.tide.bolt > 0.01f) {              /* a storm, very far up */
+            gfx::push_light();
+            gfx::fill_vgradient({0, 0, gfx::W, 620}, alpha(0xff3c78b4u, 0.26f * s.tide.bolt * strength * calm), alpha(0xff3c78b4u, 0));
+            gfx::pop_light();
+        }
+        m_brood.draw(kInks, 5, Brood::Far, strength * calm, 0, s.own);
         console(s, strength * calm, breath);
     }
 
-    void near(const See &, float strength) override { m_brood.draw(kInks, 5, Brood::Near, strength); }
-    void glass(const See &, float strength) override { m_brood.draw(kInks, 5, Brood::AtGlass, strength * 0.9f); }
+    void near(const See &s, float strength) override { m_brood.draw(kInks, 5, Brood::Near, strength, 0, s.own); }
+    void glass(const See &s, float strength) override { m_brood.draw(kInks, 5, Brood::AtGlass, strength * 0.9f, 0, s.own); }
+    const Brood *brood() const override { return &m_brood; }
 
 private:
     static constexpr Point kLure{960, 1000};
@@ -188,9 +208,9 @@ private:
         m_drawing.clear();
         for (const Mote &m : m_motes) {
             const uint32_t own = 12000 + (uint32_t)(&m - m_motes.data()) * 2;
-            Point p{(float)std::fmod(m.at.x + s.now * (2 + 5 * m.z) + 40.0, 2000.0) - 40 + m.off.x + 26 * m.z * drift(s.now * 0.10, own), m.at.y + m.off.y + 22 * m.z * drift(s.now * 0.09, own + 1)};
+            Point p{(float)std::fmod(m.at.x + s.now * (2 + 5 * m.z) + m_flow * m.z + 40000.0, 2000.0) - 40 + m.off.x + 26 * m.z * drift(s.now * 0.10, own), m.at.y + m.off.y + 22 * m.z * drift(s.now * 0.09, own + 1)};
             const float seen = 1 - hidden(p, s.now);
-            const float tw = std::max(0.f, drift(s.now * (0.25 + 0.4 * m.own), own)), a = clamp01(0.16f + 0.40f * tw * tw + 0.95f * m.lit) * (0.40f + 0.60f * m.z) * seen;
+            const float tw = std::max(0.f, drift(s.now * (0.25 + 0.4 * m.own), own)), a = clamp01(0.16f + (0.40f + 0.45f * s.tide.bloom) * tw * tw + (0.95f + 0.5f * s.tide.bloom) * m.lit) * (0.40f + 0.60f * m.z) * seen;
             if (a < 0.015f)
                 continue;
             const float r = (3.0f + 5.2f * m.z) * (1 + 1.1f * m.lit);
@@ -275,13 +295,14 @@ private:
         jelly::draw_console(view, stand, {0, 60, 40}, strength * 0.35f, 0.35f + 0.65f * breath, 1.6f);
         gfx::pop_life();
         gfx::push_plain();
+        if (s.lured)
+            draw_cartridge(view, stand, s.now, 1.6f, 2.2f);      /* (all but dark, but for that) */
         gfx::pop_opacity();
         const Point on = view(stand({0, 24, 0}));
         gfx::push_light();
         gfx::glow({kLure.x, on.y + 6}, 120, 88, alpha(0xff2fc8ffu, (0.10f + 0.30f * breath) * strength));
         gfx::glow({kLure.x, on.y + 6}, 26, 40, alpha(0xffd8f7ffu, (0.10f + 0.40f * breath) * strength));
         gfx::pop_light();
-        (void)s;
     }
 
     Brood m_brood;
@@ -292,7 +313,7 @@ private:
     bool m_there = false;
     Point m_eye;
     float m_large = -1, m_way = 1, m_level = 500, m_length = 1200;
-    double m_next = 0;
+    double m_next = 0, m_flow = 0;
 };
 
 } // namespace

@@ -35,6 +35,7 @@ struct Shine {
     const gfx::Texture *label = nullptr;     /* a picture on its bell, seen from above, */
     float label_in = 0;              /* and how much of it there is */
     const OnBell *name = nullptr;
+    float gold = -1;                 /* a golden cartridge in the console's slot, so far down (1: all the way); below 0: none */
     unsigned bare = 0;               /* a bit for each tentacle that is not drawn: something else hangs there */
 };
 

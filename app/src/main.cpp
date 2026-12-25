@@ -31,6 +31,8 @@
 #include "gfx/gfx.h"
 #include "gfx/gfx_pool.h"
 #include "ui/adrift.h"
+#include "ui/friends.h"
+#include "ui/friends_screen.h"
 #include "ui/album.h"
 #include "ui/detail.h"
 #include "ui/home.h"
@@ -49,6 +51,9 @@
 #include "ui/syncplay_screen.h"
 #include "ui/theme.h"
 #include "ui/theme_screen.h"
+#include "ui/waiting.h"
+#include "ui/sound.h"
+#include "app/sound_port.h"
 #include "ui_image.h"
 #include "ui_assets.h"
 #include "ui_text.h"
@@ -1439,6 +1444,68 @@ void start_mark(char c)
         std::fclose(f);
     }
 }
+/* Jelly5-IPTV, JELLY5_FRIENDS_V1: who lives behind the pages (ui/friends.h) is kept beside the
+ * settings. Written now and then, by one thread at a time, beside and then over the old one; never
+ * after a start that did not read them. */
+constexpr const char *kFriendsFile = "/download0/jelly5/friends.json";
+bool s_friends_read = false;
+std::atomic<bool> s_friends_writing{false};
+bool write_friends(const std::string &text)
+{
+    const std::string tmp = std::string(kFriendsFile) + ".tmp";
+    bool ok = false;
+    if (std::FILE *f = std::fopen(tmp.c_str(), "wb")) {
+        ok = std::fwrite(text.data(), 1, text.size(), f) == text.size() && std::fflush(f) == 0;
+        ok = std::fclose(f) == 0 && ok;
+    }
+    if (ok && std::rename(tmp.c_str(), kFriendsFile) == 0)
+        return true;
+    std::remove(tmp.c_str());
+    evo_bt("jelly5: friends: cannot write them");
+    return false;
+}
+void read_friends()
+{
+    std::string kept;
+    if (std::FILE *f = std::fopen(kFriendsFile, "rb")) {
+        char part[4096];
+        size_t n;
+        while (kept.size() < 256 * 1024 && (n = std::fread(part, 1, sizeof part, f)) > 0)
+            kept.append(part, n);
+        std::fclose(f);
+    }
+    ui::friends::begin(kept, (int64_t)time(nullptr), (uint32_t)time(nullptr) ^ (uint32_t)(now_s() * 1e6));
+    s_friends_read = true;
+    evo_bt("jelly5: friends: %zu here, %d kinds met%s", ui::friends::all().size(), ui::friends::met_kinds(), kept.empty() ? ", all new" : "");
+}
+/* Once a frame; soon: he is about to do something else for a while. */
+void keep_friends(bool soon)
+{
+    static double last = 0;
+    static int met = -1;
+    static bool gold = false;
+    if (!s_friends_read || s_friends_writing)
+        return;
+    if (met < 0)
+        met = ui::friends::met_kinds(), gold = ui::friends::has_cartridge(), last = now_s();
+    const bool news = met != ui::friends::met_kinds() || gold != ui::friends::has_cartridge();
+    if (!news && !soon && now_s() - last < 180)
+        return;
+    last = now_s();
+    met = ui::friends::met_kinds(), gold = ui::friends::has_cartridge();
+    if (!ui::friends::changed())
+        return;
+    const std::string text = ui::friends::saved();
+    s_friends_writing = true;
+    if (!jelly5::spawn([text] {
+            write_friends(text);
+            s_friends_writing = false;
+        })) {
+        write_friends(text);
+        s_friends_writing = false;
+    }
+}
+
 void start_begins()
 {
     int last = 0;
@@ -1452,6 +1519,8 @@ void start_begins()
         plain.day = plain.night = ui::theme::Glass;
         ui::theme::choose(plain);           /* (what is chosen is still in the settings) */
         evo_bt("jelly5: the last start did not get to its menus: this one asks the server the old way, and has no theme");
+    } else {
+        read_friends();
     }
     start_mark('1');
     s_starting = true;
@@ -1495,7 +1564,12 @@ ui::Screensaver s_saver;                /* in PS VR2; on the TV: */
 /* Jelly5-IPTV, JELLY5_ADRIFT_V1: what a page does when it is left alone (ui/adrift.h). */
 ui::Adrift s_adrift;
 bool s_leaves = false;                  /* it is about to: the next frame notes where its pictures are */
+double s_last_input = 0;                /* when the last button was pressed */
 bool left_alone() { return s_saver.on() || s_adrift.on() || s_leaves; }
+/* Jelly5-IPTV, JELLY5_FRIENDS_V1: he has put the page aside (R3) and looks at them. */
+bool s_watching = false;
+double s_watch_since = 0;
+ui::Anim s_watch;
 /* The screensaver's slides: every backdrop on the home screen, once. */
 std::vector<ui::Screensaver::Slide> saver_slides()
 {
@@ -1542,6 +1616,9 @@ ui::Adrift::Kind adrift_kind()
     }
     if (s_music_on)
         return ui::Adrift::Record;
+    /* JELLY5_EVENING_V1: mostly the tab's own; now and then it is theirs from the start */
+    if (ui::theme::has_world() && (int64_t)(now_s() * 1000) % 100 < 35)
+        return ui::Adrift::Evening;
     switch (s_stack.empty() || s_tab == ui::Nav::Settings ? s_tab : ui::Nav::Home) {
     case ui::Nav::Movies: return ui::Adrift::Tickets;
     case ui::Nav::Shows: return ui::Adrift::Brood;
@@ -2038,12 +2115,38 @@ void resolve_play(const remote::Command &rc, bool remote)
     }
 }
 
+/* Jelly5-IPTV, JELLY5_FRIENDS_V1: something to eat, where his finger is. */
+void feed_friends()
+{
+    float x = 0.5f, y = 0.4f;
+    if (!nuvio_input_finger(&x, &y))
+        x = 0.5f, y = 0.4f;
+    ui::theme::feed({x * gfx::W, y * gfx::H});
+}
+
 /* Top-level input once signed in: the tab bar, or the active screen. */
 void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool *shuffle)
 {
+    /* Jelly5-IPTV, JELLY5_FRIENDS_V1: only they are here; he feeds them, or comes back */
+    if (s_watching) {
+        if (p & NUVIO_BTN_TOUCHPAD)
+            feed_friends();
+        else if (p & ~(uint32_t)(NUVIO_BTN_LEFT | NUVIO_BTN_RIGHT | NUVIO_BTN_UP | NUVIO_BTN_DOWN))
+            s_watching = false;
+        return;
+    }
+    if ((p & NUVIO_BTN_R3) && ui::theme::has_world() && !screen_for(s_tab)->modal()) {
+        s_watching = true;
+        s_watch_since = now_s();
+        return;
+    }
     if ((p & NUVIO_BTN_TOUCHPAD) && s_music_on) {   /* the mini player: the now-playing page */
         s_nav_focus = false;
         open_now_playing();
+        return;
+    }
+    if (p & NUVIO_BTN_TOUCHPAD) {
+        feed_friends();
         return;
     }
     if ((p & NUVIO_BTN_TRIANGLE) && s_stack.empty() && s_tab != ui::Nav::Search) {
@@ -2065,6 +2168,7 @@ void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool
                 screen_for(order[to])->enter_from_top();
         } else {
             nuvio_input_pulse(70, 45);   /* the end: a soft bump */
+            ui::sound::play(ui::sound::Refuse, (p & NUVIO_BTN_R1) ? 0.8f : 0.2f);
         }
         return;
     }
@@ -2101,8 +2205,10 @@ void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool
     }
     ui::Screen *in_screen = screen_for(s_tab);
     const ui::Action a = wanted ? s_wanted : in_screen->input(p);
-    if (in_screen->take_bump())
+    if (in_screen->take_bump()) {
         nuvio_input_pulse(70, 45);   /* a soft bump at the edge */
+        ui::sound::play(ui::sound::Refuse);
+    }
     if (a.kind == ui::Action::Play || a.kind == ui::Action::PlayFromStart || a.kind == ui::Action::PlayShuffled) {
         nuvio_input_pulse(150, 70);  /* a firmer one to start */
         evo_bt("jelly5: play pressed");   /* (with the log's times: how long until the server answered) */
@@ -2175,6 +2281,8 @@ void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool
             s_stack.emplace_back(new ui::SyncPlayScreen(s_client->user_name()));
         else if (target.type == "Themes")   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
             s_stack.emplace_back(new ui::ThemeScreen());
+        else if (target.type == "Friends")  /* Jelly5-IPTV, JELLY5_FRIENDS_V1 */
+            s_stack.emplace_back(new ui::FriendsScreen());
         else if (target.type == "Person")
             s_stack.emplace_back(new ui::Person(*s_client, target));
         else if (target.type == "MusicAlbum" || target.type == "Playlist")
@@ -2378,7 +2486,23 @@ bool tick_theme(double t, float dt)
     struct tm at{};
     localtime_r(&now, &at);
     ui::theme::server_is(!s_conn_down);
+    /* what the page put before them in the last frame, and where he has a finger */
+    static std::vector<gfx::Rect> places;
+    ui::theme::cards(places);
+    places.clear();
+    art::places(ui::theme::has_world() ? &places : nullptr);
+    float fx = 0, fy = 0;
+    const bool finger = nuvio_input_finger(&fx, &fy) != 0 && !left_alone();
+    ui::theme::finger({fx * gfx::W, fy * gfx::H}, finger);
+    ui::theme::all_clear(s_watching || (s_adrift.on() && !s_adrift.over_screen(t)));       /* (left alone, no page is there either) */
+    keep_friends(false);
     const bool alive = ui::theme::tick(t, dt, at.tm_hour * 60 + at.tm_min, at.tm_mon + 1, at.tm_mday);
+    {   /* Jelly5-IPTV, JELLY5_SOUND_V1: what they play; softer in the small hours */
+        const float hour = (float)at.tm_hour + (float)at.tm_min / 60, night = hour < 6 ? 1.f : hour > 22 ? (hour - 22) / 2 : 0.f;
+        const float alone = (float)std::max(0.0, std::min(1.0, (now_s() - s_last_input - 45 * 60) / (10 * 60)));      /* and nobody there for an hour: silent */
+        const float late = night + (2 - night) * alone;
+        ui::sound::tick(jelly5_vr_active() ? (int)ui::theme::Glass : ui::theme::kind(), ui::theme::brood(), ui::adrift::listens_to, ui::theme::tides(), late, t, dt);
+    }
     static double last = -10;
     static uint32_t was = 0;
     static int on = -1;
@@ -2568,6 +2692,25 @@ bool draw_frame(double t, float dt)
         }
         break;
     case Phase::Home:
+        /* Jelly5-IPTV, JELLY5_FRIENDS_V1: the page goes, and what is behind it stays. */
+        if (s_watching && (!ui::theme::has_world() || vr_room))
+            s_watching = false;
+        s_watch.to(s_watching ? 1.f : 0.f);
+        if (s_watch.step(dt, 7.f))
+            animating = true;
+        if (s_watch.value > 0.002f)
+            ui::theme::ground_first();
+        if (s_watch.value > 0.995f) {
+            animating = false;
+            const float hint = 1 - ui::smoothstep((float)((now_s() - s_watch_since - 4.5) / 1.2));
+            if (hint > 0) {
+                ui::draw_pad_hints(gfx::W / 2, 1022, {{ui::PadButton::Touchpad, T("Gi dem noe å spise")}, {ui::PadButton::Circle, T("Tilbake")}}, 1, 30, hint);
+                animating = true;
+            }
+            break;
+        }
+        if (s_watch.value > 0.002f)
+            gfx::push_opacity(1 - s_watch.value);
         if (s_tab == ui::Nav::Home && s_stack.empty() && s_home->empty()) {
             draw_launch(t, 1.f, T("Ingenting å vise ennå"), T("Legg til filmer eller serier på serveren din."), false);
             /* The bar stays: Musikk, Søk and Innstillinger are still there (↑ or ○ reach it). */
@@ -2649,6 +2792,8 @@ bool draw_frame(double t, float dt)
                 animating = true;
             theme_follow();
         }
+        if (s_watch.value > 0.002f)
+            gfx::pop_opacity();
         /* The splash fades away over the first frames of the home screen. */
         s_splash.to(0.f);
         if (s_splash.step(dt, 6.f))
@@ -2683,6 +2828,7 @@ bool draw_frame(double t, float dt)
         gfx::vr_scene_end();
     else if (!s_adrift.on())
         ui::theme::over_all();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
+    ui::sound::drawn(now_s());   /* Jelly5-IPTV, JELLY5_SOUND_V1 */
     gfx::end_frame();
     startup_mark("first frame");
     /* The first screen complete: home up, the splash gone, no picture still on its way. */
@@ -2888,6 +3034,18 @@ void play(jf::Item item, bool from_start, bool shuffle = false, const std::vecto
         start_film();
         return;
     }
+    if (item.type != "Audio" && !jelly5_vr_active()) {   /* Jelly5-IPTV, JELLY5_WAITING_V1: as the player carries it on */
+        ui::waiting::What w;
+        w.id = item.id, w.picture = backdrop, w.hash = item.backdrop_blurhash;
+        w.logo = item.logo_tag.empty() ? std::string() : s_client->image_url(item.logo_owner, "Logo", item.logo_tag, 800);
+        ui::waiting::begin(w);
+        gfx::begin_frame();
+        ui::waiting::draw(false);
+        gfx::end_frame();
+        s_film.reset(new FilmWaiting{item, shuffle, queue ? *queue : std::vector<jf::Item>(), start});
+        start_film();
+        return;
+    }
     gfx::begin_frame();
     const gfx::Rect full{0, 0, gfx::W, gfx::H};
     if (item.type == "Audio") {   /* the music screen's ground: its colour and the cover's hues */
@@ -2935,6 +3093,7 @@ bool start_film()
     s_light_again = true;
     const bool ok = w.queue.size() > 1 ? jelly5_play_queue(*s_client, w.queue, w.start, &error)
                                        : jelly5_play(*s_client, w.item, &error, w.shuffle);
+    ui::waiting::end();
     if (!ok)
         notify((T("Jelly5: kunne ikke spille av\n") + error).c_str());
     nuvio_input_open(s_user);
@@ -3084,6 +3243,9 @@ int main()
     /* No self-exit: exit() teardown faults in an app process (SIGSYS, seen on
      * hardware and in EVO). The app is closed with the PS button. */
     const double t0 = now_s();
+    s_last_input = t0;
+    ui::sound::levels(settings::get().local.menu_music, settings::get().local.menu_sounds);   /* Jelly5-IPTV, JELLY5_SOUND_V1 */
+    sound_port::start();
     double last = t0;
     bool animating = true;
     Phase last_phase = Phase::Connecting;
@@ -3105,11 +3267,20 @@ int main()
         if (s_film) {   /* a film waits, its loading frame up, for the player to be free */
             if (in.pressed & NUVIO_BTN_CIRCLE) {
                 s_film.reset();   /* not after all: back to the page */
+                ui::waiting::end();
                 in.pressed = 0;
                 animating = true;
             } else {
-                if (!start_film())
-                    usleep(8000);
+                if (!start_film()) {
+                    if (ui::waiting::on()) {   /* JELLY5_WAITING_V1: (the music is still on its way out) */
+                        gfx::begin_frame();
+                        art::tick();
+                        ui::waiting::draw(false);
+                        gfx::end_frame();
+                    } else {
+                        usleep(8000);
+                    }
+                }
                 last = now_s();
                 waited = true;
                 continue;
@@ -3149,7 +3320,7 @@ int main()
 
         /* The screensaver: on after a while without a button; any button wakes the
          * app and is only that. */
-        static double last_input = now_s();
+        double &last_input = s_last_input;
         if (in.pressed) {
             last_input = now_s();
             if (s_saver.on()) {
@@ -3175,7 +3346,8 @@ int main()
         } else if (!left_alone() && phase == Phase::Home && !ime::active()) {
             const int after = settings::get().local.idle_minutes;
             s_asked = ui::theme::take_alone();
-            if ((after > 0 && now_s() - last_input > 60.0 * after) || s_asked) {
+            if ((after > 0 && now_s() - last_input > 60.0 * after * (s_watching ? 4 : 1)) || s_asked) {     /* (who looks at them is not away) */
+                s_watching = false;
                 if (jelly5_vr_active())
                     s_saver.start(saver_slides(), now_s() - t0);
                 else
@@ -3187,6 +3359,8 @@ int main()
         jf::Item chosen;
         bool chose = false, from_start = false, shuffle = false;
         if (in.pressed) {
+            if (phase == Phase::Gate || phase == Phase::Home)
+                ui::sound::pressed(in.pressed, now_s());
             if (phase == Phase::Gate)
                 gate_input(in.pressed);
             else if ((phase == Phase::Failed || phase == Phase::Connecting) && (in.pressed & NUVIO_BTN_CIRCLE)) {
@@ -3246,6 +3420,7 @@ int main()
             const std::vector<jf::Item> queue = std::move(s_queue);
             s_queue.clear();
             s_adrift.stop(now_s() - t0, true);
+            keep_friends(true);
             play(chosen, from_start, shuffle, queue.empty() ? nullptr : &queue, s_queue_start);
             last = last_input = now_s();      /* (whoever watched a film was not away) */
             waited = true;

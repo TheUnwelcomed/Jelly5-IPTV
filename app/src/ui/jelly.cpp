@@ -967,6 +967,7 @@ void Jelly::draw_large(const View &view, const gfx::Texture *label, float label_
     s.on = clamp01(m_on + m_flash);
     s.fan = m_fan;
     s.bare = m_bare;
+    s.gold = cartridge;
     s.label = label;
     s.label_in = label_in;
     s.name = name;

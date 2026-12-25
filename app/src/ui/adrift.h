@@ -16,6 +16,10 @@
  *   OnAir   (Live TV)  small sets hang in the dark, and come on as its rings reach them
  *   Torch   (Search)   in the dark, with the console for a torch
  *   Arcade  (Settings) with nobody looking, it plays; and whoever comes by may, with ✕
+ *   Evening (any)      no pictures at all: the place the theme is, and what those who live there are up
+ *                      to (JELLY5_EVENING_V1)
+ *
+ * None of them stays for good: after some minutes one goes over into another, the evening between them.
  *
  * Any other button brings the screen back, and is only that; the pictures fly home.
  */
@@ -32,11 +36,12 @@ namespace ui {
 namespace adrift {
 struct Stage;
 class Scene;
+extern uint32_t listens_to;     /* JELLY5_SOUND_V1: whom one is with just now, or nobody: 0 */
 } // namespace adrift
 
 class Adrift {
 public:
-    enum Kind { Orbit, Tickets, Brood, Record, OnAir, Torch, Arcade, kKinds };
+    enum Kind { Orbit, Tickets, Brood, Record, OnAir, Torch, Arcade, Evening, kKinds };
 
     /* A title of the library: the picture the screens show it with, its poster, and the large one
      * it is offered with; the server's id for it. */
@@ -69,8 +74,13 @@ public:
 private:
     std::unique_ptr<adrift::Stage> m_stage;
     std::unique_ptr<adrift::Scene> m_scene;
+    /* JELLY5_EVENING_V1: on to another. */
+    void change(double now);
     double m_began = 0, m_ends = 0;      /* m_ends: 0 while it goes on */
     bool m_elsewhere = false;
+    Kind m_kind = Orbit, m_other = Orbit;       /* which it is; and the last that was no evening */
+    double m_since = 0, m_turns = 0;     /* since when it is that one; it goes over to the next (0: it does not) */
+    bool m_changed = false, m_went = false;     /* it is not the one it began with; the next has begun */
 };
 
 } // namespace ui

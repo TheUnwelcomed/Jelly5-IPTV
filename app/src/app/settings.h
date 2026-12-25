@@ -60,8 +60,11 @@ struct Local {
     /* Jelly5-IPTV, JELLY5_THEMES_V1: ui/theme.h has what each means (theme::Choice). */
     int theme_day = 0, theme_night = 1, theme_when = 0, theme_from = 20 * 60, theme_to = 7 * 60;
     int theme_neon = 0, theme_life = 1, theme_mood = 1;
-    bool theme_dim = true, theme_tube = false, theme_seasons = true, theme_light_bar = true;
+    bool theme_dim = true, theme_tube = false, theme_light_bar = true;
+    int theme_season = 0;        /* ui::theme::Season: by the date, one of them, or none */
     std::string theme_sign;
+    int theme_blocks = 1;        /* Jelly5-IPTV, JELLY5_ROOM_V1: how large the posters are in one: 0 as ever .. 2 small */
+    int menu_music = 2, menu_sounds = 2; /* Jelly5-IPTV, JELLY5_SOUND_V1: 0 off .. 3 high (ui/sound.h) */
     int idle_minutes = 5;        /* Jelly5-IPTV, JELLY5_ADRIFT_V1: so long without a button, and the page goes adrift; 0 never */
     int arcade_best = 0;         /* the game in ui/adrift_arcade.cpp: the best score, */
     bool arcade_best_viewer = false;     /* and whether a viewer has it */

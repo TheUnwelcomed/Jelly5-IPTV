@@ -13,6 +13,7 @@
 #pragma once
 
 #include "gfx/gfx.h"
+#include "ui/adrift_game.h"
 
 #include <cstdint>
 #include <vector>
@@ -46,6 +47,11 @@ public:
     void front(const Look &look, float strength, float dx = 0);
     /* What moves in it: the beacons, the set and the console, the kelp. */
     void moving(const Look &look, double now, float strength, float dx = 0);
+    /* The water goes that way, so hard (-1..1); and how much has grown there since the first day (0..1). */
+    void tide(float current, float grown) { m_current = current, m_grown = grown; }
+    /* What is on the television, if somebody plays; gold: how far across something of gold is, below 0
+     * nothing. And whether there is a cartridge of that in the console. */
+    void show(const adrift::DriftGame *game, float gold, bool cartridge) { m_game = game, m_gold = gold, m_cartridge = cartridge; }
     /* December: lights along the cables and up the masts. */
     void lights(double now, float strength, float dx = 0) const;
 
@@ -60,6 +66,7 @@ public:
     bool settled() const { return m_still; }
 
     static constexpr gfx::Point kSet{816, 1046}, kConsole{958, 1050};
+    static float floor(float x);        /* how high the sea bed is there */
 
 private:
     struct Skin {
@@ -77,6 +84,10 @@ private:
     gfx::Drawing m_near;
     std::vector<gfx::Point> m_beacons;
     std::vector<gfx::Point> m_strung;   /* where the lights hang */
+    const adrift::DriftGame *m_game = nullptr;
+    float m_gold = -1;
+    bool m_cartridge = false;
+    float m_current = 0, m_grown = 0;
 
     gfx::Point m_there{960, 300}, m_lamp;
     bool m_aimed = false, m_still = false, m_born = false;
@@ -84,5 +95,8 @@ private:
     gfx::Point m_boat{355, 799}, m_mooring;
     bool m_moored = false;
 };
+
+/* A piece of coral, a branch at a time: from there up, so high to its first fork; `more` forks on. */
+void draw_coral(gfx::Drawing &d, float x, float y, float h, float way, float wide, int more, uint32_t color, uint32_t tip, uint32_t seed);
 
 } // namespace ui

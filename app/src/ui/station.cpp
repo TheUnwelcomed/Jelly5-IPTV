@@ -9,6 +9,7 @@
 #include "ui/anim.h"
 #include "ui/jelly_draw.h"
 #include "ui/screen.h"
+#include "ui/small_console.h"
 #include "ui/world.h"
 
 #include <algorithm>
@@ -229,6 +230,9 @@ void hills(Drawing &d, float base, float amp, uint32_t c, float a, float b)
     d.below(p.data(), (int)p.size(), kH + 60, c, c);
 }
 
+/* (its nearest line: what stands on the sea bed stands on this) */
+constexpr float kFloor[4] = {kH * 0.99f, 34 * kU, 0.011f, 0.4f};
+
 void cable(Drawing &d, Point p, Point q, float sag, uint32_t c, float line)
 {
     Pen pen{d, {}, {}};
@@ -401,8 +405,10 @@ void Station::build(Skin &k, const Look &l)
                 grow({x, hill(x, kH * 0.99f, 34 * kU, 0.011f, 0.4f) + 8}, (24 + 30 * noise((float)k * 5.1f)) * kU, 0.5f * (noise((float)k * 9.1f) - 0.5f), 4);
         }
     }
-    hills(f, kH * 0.99f, 34 * kU, l.ground, 0.011f, 0.4f);
+    hills(f, kFloor[0], kFloor[1], l.ground, kFloor[2], kFloor[3]);
 }
+
+float Station::floor(float x) { return hill(x, kFloor[0], kFloor[1], kFloor[2], kFloor[3]); }
 
 void Station::back(const Look &l, float strength, float dx)
 {
@@ -430,9 +436,21 @@ void Station::kelp(const Look &l, double now, float strength, float dx)
             const float n = k[3] * 1.7f + (float)i * 4.3f, high = k[1] * kU * (0.5f + 0.5f * noise(n)), x = kW * k[0] + ((float)i - k[2] / 2) * 7 * kU, late = noise(n + 1) * 6, wide = (2 + noise(n + 2) * 2) * kU;
             Inked p[9];
             for (int j = 0; j < 9; j++)
-                p[j] = {x + (float)std::sin(now * 0.62 + late + j * 0.42) * (float)j * 1.75f * kU, kH + 4 - high * (float)j / 8, wide * (1 - 0.06f * (float)j), c};
+                p[j] = {x + ((float)std::sin(now * (0.62 + 0.5 * std::fabs(m_current)) + late + j * 0.42) + 1.5f * m_current * (float)j / 8) * (float)j * 1.75f * kU, kH + 4 - high * (float)j / 8, wide * (1 - 0.06f * (float)j), c};
             m_near.line(p, 9);
         }
+    /* JELLY5_TIDES_V1: coral comes to the station too, in the end; a little more for each day that goes */
+    constexpr int kMost = 16;
+    static const uint32_t kLive[5][2] = {{0xffc83a7au, 0xffff9ac4u}, {0xffd8702au, 0xffffc890u}, {0xff2a9c8cu, 0xff9affe4u}, {0xffc8a030u, 0xffffeca0u}, {0xff7a4ac0u, 0xffd4b0ffu}};
+    for (int i = 0; i < kMost; i++) {
+        const float in = jelly::clamp01(m_grown * (kMost + 5) / 4 - (float)i / 4);       /* (one after the other) */
+        const float n = (float)i * 7.7f + 3, x = kW * (0.03f + 0.94f * noise(n));
+        if (in <= 0.02f || std::fabs(x - 0.5f * (kSet.x + kConsole.x)) < 150)
+            continue;
+        const uint32_t *g = kLive[i % 5];
+        const float seen = 0.30f + 0.70f * l.reef;              /* (at night they are only just there) */
+        draw_coral(m_near, x, kH + 6, (34 + 40 * noise(n + 1)) * in, 0.5f * (noise(n + 2) - 0.5f), 6 + 5 * noise(n + 3), 3, blend(blend(l.ground, l.line, 0.12f), g[0], seen), blend(blend(l.ground, l.line, 0.45f), g[1], seen), (uint32_t)(91 + i * 13));
+    }
     m_near.draw(dx, 0, strength);
 }
 
@@ -442,7 +460,7 @@ void Station::set(const Look &l, double now, float strength, float dx)
 {
     constexpr float W = 46, H = 34, kS = 1.3f, kLean = -0.1f;
     const float turn = (float)std::floor(now / 7), at = (float)(now / 7) - turn, tune = noise(turn * 1.7f);
-    const bool clear = tune > 0.35f && at > 0.2f && at < 0.8f;
+    const bool played = m_game && !m_game->out(), clear = played || (tune > 0.35f && at > 0.2f && at < 0.8f && !m_game);
     const float snowy = (float)((int64_t)(now * 14) % 100000);
     const Place place = Place().moved(kSet.x + dx, kSet.y).turned(kLean).scaled(kS, kS);
     static Drawing d;
@@ -475,7 +493,26 @@ void Station::set(const Look &l, double now, float strength, float dx)
         std::copy(e, e + 6, t + 6 * n++);
     };
     const float x0 = -W / 2 - 1, y0 = -H + 2;
-    if (clear) {       /* a little one that somebody steers between two walls, in big square dots */
+    if (played) {      /* somebody does play: what is there is what they do (ui/set_game.h) */
+        const float k = (W - 4) / adrift::DriftGame::kWide, y1 = y0 + 1;
+        const auto box = [&](float x, float y, float w, float h, uint32_t c) {
+            const float l = std::max(0.f, x), r = std::min(adrift::DriftGame::kWide, x + w);
+            if (r > l)
+                dot(x0 + l * k, y1 + y * (H - 6) / adrift::DriftGame::kHigh, (r - l) * k, h * (H - 6) / adrift::DriftGame::kHigh, c);
+        };
+        for (const adrift::DriftGame::Reef &r : m_game->reefs()) {
+            box(r.x - 5.5f, 0, 11, r.gap - r.open / 2, hued(0xffa02334u, l.neon));
+            box(r.x - 5.5f, r.gap + r.open / 2, 11, adrift::DriftGame::kHigh - r.gap - r.open / 2, hued(0xffa02334u, l.neon));
+        }
+        for (const adrift::DriftGame::Bite &b : m_game->bites())
+            box(b.x - 2, b.y - 2, 4, 4, hued(0xffffb7bdu, l.neon));
+        const bool shut = m_game->since() < 0.2f;
+        box(adrift::DriftGame::kAt - (shut ? 4.f : 6.f), m_game->y() - 5, shut ? 8 : 12, 7, 0xffffe6e8u);
+        for (int i = 0; i < 3; i++)
+            box(adrift::DriftGame::kAt - 5 + 4 * (float)i, m_game->y() + 2, 2, shut ? 7 : 5, hued(0xffff6a76u, l.neon));
+        if (m_gold >= 0)
+            box(adrift::DriftGame::kWide * (1 - m_gold), 20 + 8 * std::sin(9 * m_gold), 9, 11, 0xffffd24au);
+    } else if (clear) {       /* a little one that somebody steers between two walls, in big square dots */
         const float s = 1.9f, y = y0 + 12 + 6 * (float)std::sin(now * 2.6), beat = (float)std::fmod(now * 2.1, 1.0);
         static const char *kBell[4] = {".###.", "#####", "#####", "#.#.#"};
         for (int j = 0; j < 4; j++)
@@ -501,6 +538,8 @@ void Station::set(const Look &l, double now, float strength, float dx)
     const float shine = (clear ? 0.12f : 0.14f + 0.07f * noise(snowy)) * strength;
     gfx::push_light();
     gfx::glow(mid, 150, 130, alpha(hued(0xffffc8c4u, l.neon), shine));
+    if (played && m_gold >= 0)
+        gfx::glow(mid, 190, 160, alpha(0xffffc040u, 0.55f * std::sin(kPi * m_gold) * strength));
     gfx::glow({mid.x, kH - 18}, 210, 40, alpha(hued(0xffffa8a4u, l.neon), shine * 0.8f));
     gfx::pop_light();
 
@@ -518,6 +557,8 @@ void Station::set(const Look &l, double now, float strength, float dx)
     jelly::draw_console(view, jelly::Stand({0, 0, 0}, 1, -0.5f, 0.13f), {-60, 40, 60}, 0.3f, clear ? 0.75f : 0.06f + 0.5f * breath * breath, 1.5f);
     gfx::pop_life();
     gfx::push_plain();
+    if (m_cartridge)
+        draw_cartridge(view, jelly::Stand({0, 0, 0}, 1, -0.5f, 0.13f), now, 1.5f, 1);
     gfx::pop_opacity();
 }
 
@@ -662,6 +703,11 @@ void Station::boat(const Look &l, double now, float dt, float strength)
     gfx::push_light();
     gfx::glow({m_boat.x + 10 * kSize * face, m_boat.y}, 34, 34, alpha(hued(0xffffb8acu, l.neon), 0.35f * strength));
     gfx::pop_light();
+}
+
+void draw_coral(gfx::Drawing &d, float x, float y, float h, float way, float wide, int more, uint32_t color, uint32_t tip, uint32_t seed)
+{
+    coral(d, x, y, h, way, wide, more, color, tip, seed);
 }
 
 } // namespace ui

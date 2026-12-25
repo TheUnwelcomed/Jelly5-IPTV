@@ -9,6 +9,7 @@
 #include "ui/anim.h"
 #include "ui/jelly_large.h"
 #include "ui/screen.h"
+#include "ui/world.h"
 
 #include <algorithm>
 #include <cmath>
@@ -139,6 +140,95 @@ void draw_film_in(const gfx::Texture *picture, gfx::Point foot, float size, doub
         gfx::glow(view(slot), 40 * size * (1.2f - 0.5f * flash), 22 * size, alpha(0xffffd9dcu, 0.6f * flash));
     gfx::pop_life();
     gfx::pop_opacity();
+}
+
+/* --- JELLY5_FRIENDS_V1 ------------------------------------------------------------------------------ */
+
+void draw_cartridge(const jelly::View &view, const jelly::Stand &stand, double now, float line, float strength, float in, bool rings)
+{
+    using jelly::Vec;
+    using gfx::Point;
+    constexpr float kPi = jelly::kPi;
+    constexpr float half = 9.5f, thin = 2.4f, high = 24;
+    const float foot = jelly::kHigh - 11 * in + 6 * (1 - in);
+    /* (as the console is shaped at its top, all the way up) */
+    const Vec z = jelly::unit(jelly::shaped({0, jelly::kHigh, 1}) - jelly::shaped({0, jelly::kHigh, 0})), x = jelly::unit(jelly::shaped({1, jelly::kHigh, 0}) - jelly::shaped({0, jelly::kHigh, 0}));
+    const Vec mid = jelly::shaped({0, jelly::kHigh, 0});
+    const auto at = [&](float a, float up, float b) { return view(stand(Vec{mid.x, 0, mid.z} + x * a + Vec{z.x, 0, z.z} * b + Vec{0, foot + up, 0})); };
+    const float hid = in > 0.5f ? 9.f : 0.f;        /* (what is in the slot is not drawn) */
+    const auto c = [&](uint32_t colour, float a) { return alpha(colour, a * strength); };
+    if (rings)
+        for (int i = 0; i < 2; i++) {
+            const float t = (float)std::fmod(now / 3.4 + 0.5 * i, 1.0), far = view.size * stand.scale * (20 + 150 * t);
+            const Point m = at(0, 0.7f * high, 0);
+            gfx::Inked p[48];
+            for (int k = 0; k < 48; k++)
+                p[k] = {m.x + far * std::cos(2 * kPi * (float)k / 48), m.y + 0.62f * far * std::sin(2 * kPi * (float)k / 48), 1.4f * line * (1 - 0.5f * t), c(0xffffd36au, 0.55f * (1 - t) * (1 - t) * std::min(1.f, 8 * t))};
+            gfx::push_light();
+            gfx::line(p, 48, true);
+            gfx::pop_light();
+        }
+    const float wide = view.size * stand.scale;
+    gfx::push_light();
+    gfx::glow(at(0, 0.6f * high, 0), 36 * wide, 32 * wide, c(0xffffb52eu, 0.42f + 0.10f * (float)std::sin(now * 1.9)));
+    gfx::pop_light();
+    /* A slab with a notch in one corner, seen from outside: of all its faces those that look this way. */
+    const auto looks = [&](Vec n) { return jelly::dot(stand.turned(n), view.eye); };
+    const Vec up{0, 1, 0}, along{z.x, 0, z.z};
+    const auto face = [&](const Point *q, int n, float to, uint32_t bright, uint32_t dark) {
+        Point m{0, 0};
+        for (int k = 0; k < n; k++)
+            m.x += q[k].x / (float)n, m.y += q[k].y / (float)n;
+        const uint32_t col = blend(dark, bright, std::max(0.f, std::min(1.f, 0.25f + 0.85f * to)));
+        gfx::shape(q, n, m, c(blend(col, 0xffffffffu, 0.10f), 1), c(col, 1));
+        gfx::stroke(q, n, 0.55f * line, c(0xffffe9a8u, 0.75f), c(0xffffd36au, 0.75f), true);
+    };
+    /* its edge, all the way round: (along, up) from corner to corner, and which way each looks */
+    const float edge[6][2] = {{-half, hid}, {-half, high}, {half - 4, high}, {half, high - 4}, {half, hid}, {-half, hid}};
+    for (int k = 0; k < 5; k++) {
+        if (k == 4 && hid > 0)
+            continue;                   /* (it stands on that) */
+        const float da = edge[k + 1][0] - edge[k][0], du = edge[k + 1][1] - edge[k][1], l = std::hypot(da, du);
+        const float to = looks(along * (-du / l) + up * (da / l));
+        if (to <= 0)
+            continue;
+        const Point q[4] = {at(-thin, edge[k][1], edge[k][0]), at(thin, edge[k][1], edge[k][0]), at(thin, edge[k + 1][1], edge[k + 1][0]), at(-thin, edge[k + 1][1], edge[k + 1][0])};
+        face(q, 4, to, k == 1 ? 0xfffff0c0u : 0xffffd76cu, 0xff9a5c0cu);
+    }
+    for (const float side : {-1.f, 1.f}) {
+        const float to = looks(x * side);
+        if (to <= 0)
+            continue;
+        const Point q[5] = {at(side * thin, hid, -half), at(side * thin, high, -half), at(side * thin, high, half - 4), at(side * thin, high - 4, half), at(side * thin, hid, half)};
+        face(q, 5, to, 0xffffd560u, 0xffb06c10u);
+        /* a light that wanders over it */
+        const float go = (float)std::fmod(now * 0.42, 1.9) * 2 * half - 1.5f * half;
+        const auto in = [&](float b) { return std::max(-half, std::min(half - 4, b)); };
+        const Point gleam[4] = {at(side * (thin + 0.05f), hid, in(go - 5)), at(side * (thin + 0.05f), high, in(go)), at(side * (thin + 0.05f), high, in(go + 2.5f)), at(side * (thin + 0.05f), hid, in(go - 2.5f))};
+        gfx::shape(gleam, 4, {(gleam[0].x + gleam[2].x) / 2, (gleam[0].y + gleam[2].y) / 2}, c(0xffffffffu, 0.55f * to), c(0xffffffffu, 0.30f * to));
+        const Point l[4] = {at(side * (thin + 0.1f), hid + 2.5f, -half + 2.6f), at(side * (thin + 0.1f), high - 6.5f, -half + 2.6f), at(side * (thin + 0.1f), high - 6.5f, half - 2.6f), at(side * (thin + 0.1f), hid + 2.5f, half - 2.6f)};
+        gfx::shape(l, 4, at(side * thin, (high + hid) / 2 - 1, 0), c(0xff6a1a28u, 1), c(0xff2c0810u, 1));
+        gfx::stroke(l, 4, 0.5f * line, c(0xffffd36au, 0.8f), c(0xffffd36au, 0.8f), true);
+        for (int k = 0; k < 3; k++) {   /* and grooves over it */
+            const Point g[2] = {at(side * (thin + 0.1f), high - 1.6f - 1.5f * (float)k, -half + 2.6f), at(side * (thin + 0.1f), high - 1.6f - 1.5f * (float)k, half - 5.2f)};
+            gfx::stroke(g, 2, 0.45f * line, c(0xff8a540cu, 0.8f), c(0xff8a540cu, 0.8f));
+        }
+        /* on it, one of them */
+        const float my = (high + hid) / 2 - 0.4f, r = hid > 0 ? 2.6f : 4.0f;
+        const auto on = [&](float a, float b) { return at(side * (thin + 0.2f), my + b, a); };
+        Point bell[12];
+        for (int k = 0; k < 12; k++) {
+            const float w = kPi * (float)k / 11;
+            bell[k] = on(-r * std::cos(w), 0.92f * r * std::sin(w));
+        }
+        gfx::shape(bell, 12, on(0, 0.45f * r), c(0xfffff4c8u, 1), c(0xffffbe3cu, 1));
+        for (int k = -2; k <= 2; k++) {
+            Point t[5];
+            for (int e = 0; e < 5; e++)
+                t[e] = on(0.40f * r * (float)k + 0.10f * r * (float)std::sin(now * 2.2 - e * 0.9 + k), -0.33f * r * (float)e);
+            gfx::stroke(t, 5, 0.7f * line, c(0xffffdc86u, 1), c(0xffffb040u, 0.15f));
+        }
+    }
 }
 
 } // namespace ui

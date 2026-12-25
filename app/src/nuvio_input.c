@@ -209,6 +209,8 @@ static void remote_log_sample(int source, const unsigned char *d)
 #define remote_log(...) ((void)0)
 #define remote_log_sample(...) ((void)0)
 #endif
+static int s_finger;             /* on the touchpad, and where */
+static float s_finger_x, s_finger_y;
 static uint32_t s_last;
 static uint32_t s_ignore;        /* down at open; ignored until released */
 static uint32_t s_stick;         /* directions the left stick is holding */
@@ -225,6 +227,13 @@ static double now_s(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+int nuvio_input_finger(float *x, float *y)
+{
+    *x = s_finger_x;
+    *y = s_finger_y;
+    return s_finger;
 }
 
 void nuvio_input_open(int user_id)
@@ -514,6 +523,15 @@ void nuvio_input_poll(nuvio_input_state *out)
         now_buttons = pad.buttons;
         if (s_follow)
             follow_triggers(pad.analog);
+        /* The first finger: how many there are at 0, its place (1920 by 1080) at 8 and 10. */
+        uint16_t x, y;
+        memcpy(&x, pad.touch + 8, sizeof x);
+        memcpy(&y, pad.touch + 10, sizeof y);
+        s_finger = pad.touch[0] >= 1 && pad.touch[0] <= 2 && x < 1920 && y < 1080;
+        if (s_finger)
+            s_finger_x = (float)x / 1919.f, s_finger_y = (float)y / 1079.f;
+    } else {
+        s_finger = 0;
     }
     if (!pad_read)
         pad.sticks[0] = pad.sticks[1] = 128;   /* nothing read: centred */

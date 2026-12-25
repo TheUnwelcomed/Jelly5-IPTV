@@ -6,6 +6,9 @@
  * (ui/adrift_arcade.cpp draws it). One of its own kind goes with the current: a beat lifts it,
  * between them it sinks. There is coral from below and from above with a way through, light to eat
  * on the way, and now and then a disc. Its measures are its pixels.
+ *
+ * JELLY5_FRIENDS_V1: and in some games, late, and never where it is safe, something of gold goes by.
+ * Whoever has it has to carry it on past some more corals, and it is heavy.
  */
 #pragma once
 
@@ -34,8 +37,14 @@ public:
         bool disc, eaten;
     };
 
-    void start(uint32_t seed)
+    /* What there is of the gold. */
+    enum Gold { NoGold, Drifts, Carried, Won, Lost };
+    static constexpr int kCarry = 8;                   /* so many corals on */
+
+    /* gold: it comes after so many corals; below 0: not in this game. */
+    void start(uint32_t seed, int gold = -1)
     {
+        m_gold_after = gold, m_gold = NoGold, m_gold_left = 0;
         m_seed = seed | 1;
         m_reefs.clear();
         m_bites.clear();
@@ -93,6 +102,10 @@ public:
     int score() const { return m_score; }
     int past() const { return m_past; }                /* corals */
     int ate() const { return m_ate; }                  /* counts what it eats: a small flash for each */
+    Gold gold() const { return m_gold; }
+    float gold_x() const { return m_gold_x; }
+    float gold_y() const { return m_gold_y; }
+    int gold_left() const { return m_gold_left; }      /* carried: corals still to go */
     const std::vector<Reef> &reefs() const { return m_reefs; }
     const std::vector<Bite> &bites() const { return m_bites; }
 
@@ -121,6 +134,13 @@ private:
         if (!m_reefs.empty() && chance() < 0.17f)
             m_bites.push_back({x + kEvery / 2, gap < 34 ? gap + between(15, 20) : gap - between(15, 20), true, false});
         m_reefs.push_back({x, gap, open, m_seed, false});
+        /* half way between two corals, and off the way from the one to the other: as far as it can be had */
+        if (m_gold_after >= 0 && m_gold == NoGold && m_past >= m_gold_after) {
+            const float mid = (last + gap) / 2, off = between(10, 13.5f), side = mid < 27 ? 1.f : mid > 50 ? -1.f : gap > last ? -1.f : 1.f;
+            m_gold = Drifts;
+            m_gold_x = x - kEvery / 2;
+            m_gold_y = std::max(14.f, std::min(kFloor - 6, mid + side * off));
+        }
     }
 
     void small_step(float dt)
@@ -128,7 +148,7 @@ private:
         const float pace = this->pace();
         m_since += dt;
         m_dreams = std::max(0.f, m_dreams - dt);
-        m_speed = std::min(kFastest, m_speed + kSink * dt);
+        m_speed = std::min(kFastest, m_speed + kSink * (m_gold == Carried ? 1.22f : 1.f) * dt);       /* (it is heavy) */
         m_y += m_speed * dt;
         if (m_y < 11)            /* (over that is the score) */
             m_y = 11, m_speed = std::max(m_speed, 0.f);
@@ -139,6 +159,8 @@ private:
                 r.past = true;
                 m_past++;
                 m_score += 50;
+                if (m_gold == Carried && --m_gold_left <= 0)
+                    m_gold = Won, m_score += 1000;
                 if (chance() < std::min(0.10f, 0.012f + 0.0012f * (float)m_past))
                     m_dreams = between(0.45f, 0.85f);
             }
@@ -154,12 +176,22 @@ private:
                 m_score += b.disc ? 100 : 10;
             }
         }
+        if (m_gold == Drifts) {
+            m_gold_x -= (pace + 5) * dt;
+            m_gold_y += (5 * std::sin(m_far * 0.11f)) * dt;
+            if (std::fabs(m_gold_x - kAt) < 6.2f && std::fabs(m_gold_y - m_y) < 5.6f)
+                m_gold = Carried, m_gold_left = kCarry;
+            else if (m_gold_x < -8)
+                m_gold = Lost;
+        }
         if (m_y > kFloor - 3)
             m_out = true;
+        if (m_out && m_gold == Carried)
+            m_gold = Lost;
         m_reefs.erase(std::remove_if(m_reefs.begin(), m_reefs.end(), [](const Reef &r) { return r.x < -kReef; }), m_reefs.end());
         m_bites.erase(std::remove_if(m_bites.begin(), m_bites.end(), [](const Bite &b) { return b.x < -6 || b.eaten; }), m_bites.end());
-        if (m_reefs.empty() || m_reefs.back().x < kWide + 12 - kEvery)
-            more((m_reefs.empty() ? kWide + 12 - kEvery : m_reefs.back().x) + kEvery);
+        if (m_reefs.empty() || m_reefs.back().x < kWide + 34 - kEvery)
+            more((m_reefs.empty() ? kWide + 34 - kEvery : m_reefs.back().x) + kEvery);
     }
 
     uint32_t m_seed = 1;
@@ -168,6 +200,9 @@ private:
     float m_y = 30, m_speed = 0, m_since = 1, m_far = 0, m_over = 0, m_dreams = 0;
     int m_score = 0, m_past = 0, m_ate = 0;
     bool m_out = true;
+    Gold m_gold = NoGold;
+    int m_gold_after = -1, m_gold_left = 0;
+    float m_gold_x = 0, m_gold_y = 0;
 };
 
 } // namespace adrift

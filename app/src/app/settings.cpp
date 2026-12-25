@@ -176,8 +176,13 @@ void load_local()
         };
         number("day", 0, 5, &l.theme_day), number("night", 0, 5, &l.theme_night), number("when", 0, 2, &l.theme_when);
         number("from", 0, 1439, &l.theme_from), number("to", 0, 1439, &l.theme_to);
+        bool seasons = true;                /* (how that was kept once: with them, or without) */
+        yes("seasons", &seasons);
+        l.theme_season = seasons ? 0 : 4;
+        number("season", 0, 4, &l.theme_season);
+        number("blocks", 0, 2, &l.theme_blocks), number("music", 0, 3, &l.menu_music), number("sounds", 0, 3, &l.menu_sounds);
         number("neon", 0, 6, &l.theme_neon), number("life", 0, 2, &l.theme_life), number("mood", 0, 2, &l.theme_mood);
-        yes("dim", &l.theme_dim), yes("tube", &l.theme_tube), yes("seasons", &l.theme_seasons), yes("lightBar", &l.theme_light_bar);
+        yes("dim", &l.theme_dim), yes("tube", &l.theme_tube), yes("lightBar", &l.theme_light_bar);
         const cJSON *sign = cJSON_GetObjectItemCaseSensitive(t, "sign");
         if (cJSON_IsString(sign))
             l.theme_sign = std::string(sign->valuestring).substr(0, 64);
@@ -275,9 +280,12 @@ void set_local(const Local &l)
     cJSON_AddNumberToObject(t, "mood", l.theme_mood);
     cJSON_AddBoolToObject(t, "dim", l.theme_dim);
     cJSON_AddBoolToObject(t, "tube", l.theme_tube);
-    cJSON_AddBoolToObject(t, "seasons", l.theme_seasons);
+    cJSON_AddNumberToObject(t, "season", l.theme_season);
     cJSON_AddBoolToObject(t, "lightBar", l.theme_light_bar);
     cJSON_AddStringToObject(t, "sign", l.theme_sign.c_str());
+    cJSON_AddNumberToObject(t, "blocks", l.theme_blocks);
+    cJSON_AddNumberToObject(t, "music", l.menu_music);
+    cJSON_AddNumberToObject(t, "sounds", l.menu_sounds);
     cJSON_AddItemToObject(j, "theme", t);
     cJSON_AddNumberToObject(j, "idleMinutes", l.idle_minutes);   /* Jelly5-IPTV */
     cJSON_AddNumberToObject(j, "arcadeBest", l.arcade_best);

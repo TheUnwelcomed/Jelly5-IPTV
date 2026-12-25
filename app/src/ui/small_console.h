@@ -9,6 +9,7 @@
 #pragma once
 
 #include "gfx/gfx.h"
+#include "ui/jelly_draw.h"
 
 #include <string>
 #include <vector>
@@ -27,5 +28,9 @@ void draw_start_lines(const std::vector<StartLine> &lines, gfx::Point at, double
 /* `picture` as a disc, into the console that stands at `foot` (so many pixels to a unit of its: it is
  * 46 high); since: seconds since it was asked for. It goes on running after. */
 void draw_film_in(const gfx::Texture *picture, gfx::Point foot, float size, double since, double now, float opacity);
+
+/* JELLY5_FRIENDS_V1: the golden cartridge, in the slot on top of a console that stands so; in: how far
+ * down it is, 1 all the way (what is left of it can still be seen). Rings of light go out from it. */
+void draw_cartridge(const jelly::View &view, const jelly::Stand &stand, double now, float line, float strength, float in = 1, bool rings = true);
 
 } // namespace ui

@@ -77,6 +77,9 @@ uint32_t nuvio_input_button_named(const char *name);
 
 /* Reads the controller once; call every frame. */
 void nuvio_input_poll(nuvio_input_state *out);
+/* Jelly5-IPTV, JELLY5_FRIENDS_V1: 1 when a finger was on the touchpad in the last poll, and where:
+ * 0..1 to the right and down. */
+int nuvio_input_finger(float *x, float *y);
 
 #ifdef __cplusplus
 }

@@ -17,6 +17,7 @@
  * tracks chosen) before it reopens.
  */
 #include "nuvio_player.h"
+#include "app/sound_port.h"
 #include "app/i18n.h"
 #include "app/settings.h"
 #include "app/perf.h"
@@ -1400,6 +1401,7 @@ extern "C" void nuvio_player_run(const char *json)
     const std::atomic<bool> *const stop = s_stop;
     if (stop && *stop)
         return;   /* stopped before it opened */
+    const sound_port::Quiet the_speakers;   /* Jelly5-IPTV, JELLY5_SOUND_V1: the menus' music lets go of them */
     static Session s_storage;
     Session &s = s_storage;
     s.~Session();

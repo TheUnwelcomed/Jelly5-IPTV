@@ -13,6 +13,7 @@
 #include "ui/jelly_draw.h"
 #include "ui/screen.h"
 #include "ui/sign.h"
+#include "ui/small_console.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,18 +45,17 @@ class ArcadeWorld : public World {
 public:
     void live(const See &s) override
     {
-        static const int kMany[3] = {0, 5, 10}, kSmall[3] = {2, 4, 6};
+        static const int kMany[3] = {0, 7, friends::kMost}, kSmall[3] = {2, 4, 6};
         static const float kLively[3] = {0.25f, 0.7f, 1.f};
         const int life = std::max(0, std::min(2, s.life)), mood = std::max(0, std::min(2, s.mood));
-        m_brood.set(s.window ? kSmall[life] : kMany[life], kLively[mood]);
+        m_brood.set(s.window ? kSmall[life] : kMany[life], kLively[mood], !s.window);
+        m_sea.look(s);
         if (!m_known) {
             m_known = true;
             m_seed ^= (uint32_t)(int64_t)(s.now * 1e6) | 1;
             m_sea.room = {40, 90, 1840, 920};
             m_sea.sights = {{{960, 470}, 220}, {{960, 1000}, 70}};
         }
-        m_sea.quiet = s.quiet;
-        m_sea.chosen = s.eye, m_sea.chosen_since = s.eye_since;
         const Point eye{s.eye.x + s.eye.w / 2, s.eye.y + s.eye.h / 2};
         const bool there = s.eye.w > 0;
         if (there && m_there) {
@@ -75,25 +75,28 @@ public:
             m_food.push_back(f);
         }
         m_began = true;
-        m_sea.food.clear();
+        /* (first what he has dropped in, then what lies about here) */
+        const int his = (int)m_sea.food.size();
         for (const Food &f : m_food)
-            if (s.now > f.from)
-                m_sea.food.push_back(f.at);
+            m_sea.food.push_back(s.now > f.from ? f.at : Point{-9000, -9000});
+        m_sea.lure = {960, 900};
         m_brood.live(m_sea, s.now, s.dt);
-        for (const Brood::One &o : m_brood.all())
-            for (size_t i = m_food.size(); i-- > 0;)
-                if (s.now > m_food[i].from && std::hypot(m_food[i].at.x - o.at.x, m_food[i].at.y - o.at.y) < 0.62f * o.s() && o.asleep < 0.4f) {
-                    const int points = m_food[i].big ? 100 : 10;
-                    m_score += points;
-                    m_pops.push_back({m_food[i].at, s.now, points});
-                    m_food.erase(m_food.begin() + (long)i);
-                    const_cast<Brood::One &>(o).hunger = 0;
-                    const_cast<Brood::One &>(o).flash = 1;
-                }
+        for (const int i : m_brood.eaten()) {
+            if (i < his) {
+                s.food->erase(s.food->begin() + i);
+                continue;
+            }
+            const Food &f = m_food[(size_t)(i - his)];
+            const int points = f.big ? 100 : 10;
+            m_score += points;
+            m_pops.push_back({f.at, s.now, points});
+            m_food.erase(m_food.begin() + (i - his));
+        }
         m_high = std::max(std::max(m_high, s.best), m_score);
         while (!m_pops.empty() && s.now - m_pops.front().since > 1.1)
             m_pops.erase(m_pops.begin());
         m_grid = (float)std::fmod(m_grid + s.dt * 0.34f, 1.0);
+        m_time = s.now;
     }
 
     void back(const See &s, float strength) override
@@ -116,6 +119,23 @@ public:
         gfx::fill_vgradient({0, kHorizon, gfx::W, gfx::H - kHorizon}, alpha(dim(0xff2c0a52u), strength), alpha(dim(0xff050112u), strength));
         if (!m_still.good() || m_still.empty() || m_dim != k)
             still(k);
+        /* JELLY5_TIDES_V1: who goes by does so on a machine that could only draw lines, a few times a second */
+        if (s.tide.passing.what != Tides::Passing::Nobody && !s.window) {
+            const double beat = std::floor(s.now * 12) / 12;
+            Tides::Passing p = s.tide.passing;
+            p.deep *= 0.6f, p.go = std::floor(p.go * 300) / 300;
+            const uint32_t c = kDots[p.what % 4].line;
+            m_live.clear();
+            draw_passing(m_live, p, {0, 60, gfx::W, 520}, 0xff0c0424u, 0xff0c0424u, beat, dim(c));
+            gfx::push_light();
+            m_live.draw(0, 0, strength * (0.42f + 0.10f * (float)std::sin(std::fmod(s.now * 40, 2.0 * (double)kPi))));
+            gfx::pop_light();
+        }
+        if (s.tide.bolt > 0.01f) {
+            gfx::push_light();
+            gfx::fill_vgradient({0, 0, gfx::W, kHorizon}, alpha(0xffb060ffu, 0.30f * s.tide.bolt * strength * k), alpha(0xffff40c0u, 0.16f * s.tide.bolt * strength * k));
+            gfx::pop_light();
+        }
         /* stars that go on and off by turns, as they did when there was memory for so many */
         m_live.clear();
         for (int i = 0; i < 110; i++) {
@@ -174,6 +194,7 @@ public:
                 sprite(o, 1);
         flush(strength);
     }
+    const Brood *brood() const override { return &m_brood; }
 
 private:
     struct Food {
@@ -227,11 +248,15 @@ private:
         if (a < 0.03f)
             return;
         const float px = std::max(3.f, std::round(S / 13));     /* so many dots across */
-        const Dots &ink = kDots[o.own % 4];
-        const float q = o.beat < 0.26f ? smoothstep(o.beat / 0.26f) : 1 - smoothstep((o.beat - 0.26f) / 0.74f);
-        const float wide = 0.5f * (1 - 0.20f * q * o.depth), high = 0.64f * (1 + 0.20f * q * o.depth);
+        const Kind &kind = kind_of(o.kind);
+        Dots ink = kDots[o.own % 4];
+        if (kind.rarity >= Kind::Uncommon) {        /* (those that are rare have their own) */
+            const Coat coat = own_coat(o.kind, o.own);
+            ink = {coat.line, blend(coat.rim, 0xff000000u, 0.35f), coat.inner, 0xffffffffu};
+        }
+        const float q = std::max(0.f, o.closed()), wide = 0.5f * (1 - 0.20f * q), high = (kind.dome > 1.2f ? 0.64f : 0.46f) * (1 + 0.20f * q);
         /* it leans in steps of an eighth of a quarter: a turn of less was not drawn in those days */
-        const float turn = std::round(o.angle / (kPi / 16)) * (kPi / 16), cs = std::cos(turn), sn = std::sin(turn);
+        const float turn = std::round(o.leaning() / (kPi / 16)) * (kPi / 16), cs = std::cos(turn), sn = std::sin(turn);
         const Point mid{std::round(o.at.x / px) * px, std::round(o.at.y / px) * px};
         constexpr int R = 13;
         uint8_t cell[2 * R + 1][2 * R + 1] = {};
@@ -257,10 +282,10 @@ private:
                 dot(m_live, mid.x + (float)(i - R) * px, mid.y + (float)(j - R) * px, 0.46f * px, alpha(c, a * (cell[j][i] == 1 && !edge ? 0.85f : 1.f)));
             }
         /* the ropes, each dot once */
-        for (int k = 0; k < o.ropes; k++) {
+        for (int k = 0; k < o.ropes(); k++) {
             int lx = 1 << 30, ly = 0, n = 0;
-            for (int j = 0; j + 1 < Brood::One::kKnots; j++) {
-                const Point u = o.rope[k][j], v = o.rope[k][j + 1];
+            for (int j = 0; j + 1 < Medusa::kKnots; j++) {
+                const Point u = o.knot(k, j), v = o.knot(k, j + 1);
                 const int steps = std::max(1, (int)std::ceil(std::hypot(v.x - u.x, v.y - u.y) / (0.7f * px)));
                 for (int e = 0; e < steps; e++) {
                     const float t = (float)e / (float)steps;
@@ -270,8 +295,9 @@ private:
                     lx = x, ly = y, n++;
                     if (n < 2)
                         continue;
-                    const Brood::One::Light &l = o.light[k % 3];
-                    const bool lit = l.t < 1 && std::fabs(l.t * (Brood::One::kKnots - 1) - ((float)j + t)) < 0.35f;
+                    /* now and then a light goes down one of them */
+                    const float go = (float)std::fmod(m_time * (0.5 + 0.09 * (k % 3)) + 0.37 * k + 0.13 * (o.own % 7), 3.0);
+                    const bool lit = std::fabs(go * (Medusa::kKnots - 1) - ((float)j + t)) < 0.35f;
                     dot(m_live, (float)x * px, (float)y * px, 0.42f * px, alpha(lit ? ink.pale : k % 3 == 1 ? ink.core : ink.line, a * (lit ? 1.f : n % 2 ? 0.9f : 0.55f)));
                 }
             }
@@ -367,6 +393,8 @@ private:
         jelly::draw_console(view, jelly::Stand({0, 0, 0}, 1, -0.5f, 0.13f), {-60, 40, 60}, 0.6f, 0.45f + 0.55f * breath, 1.7f);
         gfx::pop_life();
         gfx::push_plain();
+        if (s.lured)
+            draw_cartridge(view, jelly::Stand({0, 0, 0}, 1, -0.5f, 0.13f), s.now, 1.7f, 1);
         gfx::pop_opacity();
     }
 
@@ -393,6 +421,7 @@ private:
     Sign m_now_sign, m_high_sign;
     gfx::Drawing m_still, m_live, m_light;
     float m_dim = -1, m_grid = 0;
+    double m_time = 0;
     int m_score = 0, m_high = 4000;
     uint32_t m_seed = 1983;
     bool m_known = false, m_there = false, m_began = false;

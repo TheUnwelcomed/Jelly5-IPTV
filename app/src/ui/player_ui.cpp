@@ -22,6 +22,7 @@
 #include "ui/livetv.h"
 #include "ui/small_console.h"
 #include "ui/theme.h"
+#include "ui/waiting.h"
 #include "jelly5_vr.h"
 #include "app/settings.h"
 #include "evo_agc_runtime.h"
@@ -127,6 +128,15 @@ void PlayerUi::begin(const NuvioRequest *req, double now, bool reopen)
     a_loading.snap(m_music ? 0.f : 1.f);
     if (m_music)
         a_controls.snap(1.f);
+    if (req && !m_music && !reopen && !jelly5_vr_active()) {   /* Jelly5-IPTV, JELLY5_WAITING_V1: on from where the menus were with it */
+        if (m_live) {
+            waiting::begin(waiting::channel(req->id, req->title));
+        } else {
+            waiting::What w;
+            w.id = req->id, w.picture = req->backdrop, w.hash = req->backdrop_blurhash, w.logo = req->logo;
+            waiting::begin(w);
+        }
+    }
     m_dirty = true;
 }
 
@@ -1047,7 +1057,7 @@ bool PlayerUi::wants_frame(const NuvioStatus &st)
     /* (Auto-sync's progress in Tilpass undertekster moves on its own.) */
     const bool syncing = st.sync_running && m_overlay == Overlay::Tracks && m_style_open;
     return moving || m_seeking || m_music || (second && (m_controls || m_card_since >= 0 || m_stats || syncing)) ||
-           a_loading.value > 0.f ||
+           a_loading.value > 0.f || waiting::on() ||
            st.buffering || ((m_overlay != Overlay::None || a_next.value > 0.f || m_music) && art::animating());
 }
 
@@ -1420,6 +1430,14 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
 
 void PlayerUi::draw_loading(const NuvioStatus &st)
 {
+    if (waiting::on() && !jelly5_vr_active()) {   /* Jelly5-IPTV, JELLY5_WAITING_V1 */
+        const bool come = st.started || !st.error.empty();
+        waiting::draw(come);
+        if (come)
+            a_loading.snap(0.f);
+        m_dirty = true;
+        return;
+    }
     const float a = smoothstep(a_loading.value);
     if (a <= 0.f)
         return;
@@ -2337,7 +2355,9 @@ void PlayerUi::draw(const NuvioStatus &st)
         gfx::pop_opacity();
     }
 
-    if (a_spinner.value > 0.01f) {   /* twelve dots chasing round */
+    if (a_spinner.value > 0.01f && !jelly5_vr_active()) {   /* Jelly5-IPTV, JELLY5_WAITING_V1 */
+        waiting::draw_pause(st.now, dt, a_spinner.value);
+    } else if (a_spinner.value > 0.01f) {   /* twelve dots chasing round */
         gfx::push_opacity(a_spinner.value);
         for (int i = 0; i < 12; i++) {
             const float ang = (float)i / 12.f * 6.2832f;

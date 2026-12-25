@@ -505,6 +505,7 @@ void Search::draw(double now, float dt)
         start_search();
     }
     const Grid gr{(int)items.size(), (int)seerr.size()};
+    const theme::Block block = theme::block(kPosterW, kPosterH, kResGap, (float)kResCols / (kResCols - 1));      /* Jelly5-IPTV, JELLY5_ROOM_V1 */
     m_result = std::min(m_result, std::max(0, gr.count() - 1));
     if (gr.count() == 0)
         m_in_results = false;
@@ -580,7 +581,7 @@ void Search::draw(double now, float dt)
          * it is out looking there. */
         gfx::Point look{gfx::W / 2, 0};   /* up in the tab bar */
         if (m_in_results) {
-            look = {kResX + ((float)gr.col_of(m_result) + 0.5f) * (kPosterW + kResGap), kResY + kPosterH / 2};
+            look = {kResX + (float)gr.col_of(m_result) * (block.w + block.gap) + block.w / 2, kResY + block.h / 2};
         } else if (m_on_indexers) {
             look = {kIndexers.x + kIndexers.w / 2, kIndexers.y + kIndexers.h / 2};
         } else if (m_focused) {
@@ -604,9 +605,10 @@ void Search::draw(double now, float dt)
     const seerr_service::State seerr_state = seerr_service::snapshot().state;
     /* Seerr's block only where Seerr is on for this server (its state may lag a switch-off). */
     const bool seerr_on = !for_query.empty() && seerr_service::config().enabled && seerr_state != seerr_service::State::Off;
-    const float library_h = gr.library ? gr.library_rows() * kResPitch : for_query.empty() ? 0.f : kNoneH;
+    const float res_pitch = kResPitch - 0.5f * block.less;
+    const float library_h = gr.library ? gr.library_rows() * res_pitch : for_query.empty() ? 0.f : kNoneH;
     auto row_top = [&](int row) {   /* within the results, before scrolling */
-        return row < gr.library_rows() ? row * kResPitch : library_h + kSeerrHead + (row - gr.library_rows()) * kResPitch;
+        return row < gr.library_rows() ? row * res_pitch : library_h + kSeerrHead + (row - gr.library_rows()) * res_pitch;
     };
     const int row = m_in_results ? gr.row_of(m_result) : 0;
     /* The focused row up at the top of the results, whole (Seerr's first with its heading). */
@@ -620,11 +622,11 @@ void Search::draw(double now, float dt)
             if ((pass == 0) == focus)
                 continue;
             const float y = kResY + 26 + row_top(gr.row_of(i)) - m_scroll.value;
-            if (y > gfx::H || y + kPosterH + 60 < 200)
+            if (y > gfx::H || y + block.h + 60 < 200)
                 continue;
             const jf::Item &it = item_at(i);
             const float lift = m_lifts.step(it.id, focus, dt, &anim);
-            draw_poster(m_client, it, {kResX + gr.col_of(i) * (kPosterW + kResGap), y, kPosterW, kPosterH}, lift, 1.f);
+            draw_poster(m_client, it, {kResX + gr.col_of(i) * (block.w + block.gap), y, block.w, block.h}, lift, 1.f);
         }
     if (seerr_on) {
         const float hy = kResY + 26 + library_h - m_scroll.value;   /* the top of Seerr's block */

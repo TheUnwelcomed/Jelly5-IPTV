@@ -6,6 +6,7 @@
  */
 #include "ui/adrift.h"
 #include "ui/adrift_stage.h"
+#include "ui/friends.h"
 #include "gfx/gfx_vector.h"
 #include "ui/screen.h"
 #include "ui/theme.h"
@@ -24,6 +25,7 @@ namespace {
 constexpr double kIn = 1.9, kOut = 0.42;     /* seconds the screen takes to go, and to come back */
 constexpr float kSlow = 0.62f;               /* so much slower goes their time */
 constexpr size_t kMost = 15;                 /* pictures afloat */
+constexpr double kStays = 255, kTurn = 1.5;  /* seconds one of them stays, and takes to go (and the next to come) */
 } // namespace
 
 Adrift::Adrift() = default;
@@ -97,6 +99,10 @@ void Adrift::start(Kind kind, const std::vector<art::Shown> &shown, std::vector<
     s.seed = s.seed ? s.seed : 1;
     for (int i = 0; i < 8; i++)
         s.chance();
+    m_kind = kind;
+    m_other = kind == Evening ? Orbit : kind;
+    m_since = now, m_turns = 0;
+    m_changed = m_went = false;
     s.titles = std::move(titles);
     s.look();
 
@@ -130,9 +136,43 @@ void Adrift::stop(double now, bool elsewhere)
     if (!on() || m_ends > 0)
         return;
     m_ends = now;
-    m_elsewhere = elsewhere;
+    m_elsewhere = elsewhere || m_changed;       /* (none of the pictures there is from the screen any more) */
     m_stage->leaves = true;
     m_scene->end(*m_stage);
+}
+
+/* The one that comes after this one: by turns an evening, and one of the others. */
+void Adrift::change(double now)
+{
+    m_went = m_changed = true;
+    m_scene->end(*m_stage);
+    Stage &was = *m_stage;
+    Kind next = Evening;
+    if (m_kind == Evening) {
+        const bool music = was.playing.card >= 0;
+        const auto has = [&](Title::Kind k) { return std::any_of(was.titles.begin(), was.titles.end(), [&](const Title &t) { return t.kind == k; }); };
+        std::vector<Kind> may;
+        for (const Kind k : {Orbit, Tickets, Brood, Record, OnAir, Torch, Arcade}) {
+            const bool can = k == Record ? music : k == OnAir ? has(Title::Station) : k == Brood ? has(Title::Show) : k == Arcade || !was.titles.empty();
+            if (can && k != m_other)
+                may.push_back(k);
+        }
+        next = may.empty() ? Arcade : may[(size_t)(was.chance() * 0.9999f * (float)may.size())];
+    }
+    auto stage = std::make_unique<Stage>();
+    stage->now = stage->began = now;
+    stage->t = was.t;
+    stage->seed = was.seed;
+    stage->titles = std::move(was.titles);
+    m_scene.reset();
+    m_stage = std::move(stage);
+    m_kind = next;
+    if (next != Evening)
+        m_other = next;
+    m_since = now;
+    m_stage->look();
+    m_scene = make_scene(next);
+    m_scene->begin(*m_stage);
 }
 
 void Adrift::draw(double now, float dt)
@@ -144,12 +184,22 @@ void Adrift::draw(double now, float dt)
         m_stage.reset();
         return;
     }
+    if (m_ends <= 0) {
+        if (m_turns <= 0 && !m_scene->busy(*m_stage) && (m_scene->ended(*m_stage) || (m_kind != Evening && now - m_since > kStays)))
+            m_turns = now, m_went = false;
+        if (m_turns > 0 && !m_went && now - m_turns > kTurn)
+            change(now);
+        if (m_turns > 0 && now - m_turns > 2 * kTurn)
+            m_turns = 0;
+    }
     Stage &s = *m_stage;
     s.now = now;
     s.dt = std::min(dt, 0.05f) * kSlow;
     s.t += s.dt;
     const float in = smoothstep((float)((now - m_began - 0.15) / (kIn - 0.15)));
     s.here = m_ends > 0 ? in * (1 - smoothstep((float)((now - m_ends) / kOut))) : in;
+    if (m_turns > 0)
+        s.here *= smoothstep((float)(std::fabs(now - m_turns - kTurn) / kTurn));
     for (Card &c : s.cards) {
         if (m_ends > 0 && c.home && !m_elsewhere)
             c.off = std::max(0.f, c.off - dt / (float)kOut);
@@ -157,6 +207,7 @@ void Adrift::draw(double now, float dt)
             c.off = std::min(1.f, c.off + dt / (c.home ? 2.2f : 3.5f));
     }
     s.look();
+    s.jelly.cartridge = friends::cartridge_in() ? 1.f : -1.f;       /* JELLY5_FRIENDS_V1 */
     m_scene->live(s);
 
     /* The scene has its own colours, or those of the theme's jellyfish. */
@@ -180,8 +231,11 @@ void Adrift::draw(double now, float dt)
     std::snprintf(clock, sizeof clock, "%02d:%02d", tm.tm_hour, tm.tm_min);
     gfx::text(gfx::W - 96 + wander, gfx::H - 66 + wander * 0.5f, clock, {gfx::SemiBold, 46}, alpha(kText, 0.62f * a), 2);
     const std::string says = m_scene->says(s);
-    if (!says.empty())
-        gfx::text(96 + wander, gfx::H - 66 + wander * 0.5f, "// " + says, {gfx::Medium, 21}, alpha(kRed, 0.75f * a));
+    if (!says.empty()) {                /* (a little dark under it: it can be coral, or a shell) */
+        const float x = 96 + wander, y = gfx::H - 66 + wander * 0.5f, w = 12.f * (float)says.size();
+        gfx::glow({x + w / 2, y - 7}, 0.62f * w + 70, 44, alpha(0xff000000u, 0.50f * a));
+        gfx::text(x, y, "// " + says, {gfx::Medium, 21}, alpha(gfx::mesh_mix(kRed, 0xffffffffu, 0.24f), 0.85f * a));
+    }
     /* After half an hour with nobody there, less light; and at night less of it from the start. */
     const float late = s.here * std::max(0.20f * theme::dimmed(), 0.45f * smoothstep((float)((now - m_began - 1800) / 300)));
     if (late > 0)

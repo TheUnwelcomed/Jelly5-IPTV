@@ -581,7 +581,8 @@ void SeerrDetail::draw(double now, float dt)
     }
     /* "Anbefalt" and "Lignende": posters, as on Seerr's own pages. */
     {
-        const float pw = 210, ph = 315, gap = 32, rowh = 470;
+        const theme::Block b = theme::block(210, 315, 32);      /* Jelly5-IPTV, JELLY5_ROOM_V1 */
+        const float pw = b.w, ph = b.h, gap = b.gap, rowh = 470 - 0.6f * b.less;
         float ry = cy + 90;
         const float rows_top = ry + off;   /* unscrolled */
         int shown = 0;

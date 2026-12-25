@@ -4,16 +4,21 @@
  *
  * JELLY5_THEMES_V1: theme.h has what this is.
  */
+#include "ui/attic.h"
 #include "ui/theme.h"
 #include "app/i18n.h"
 #include "gfx/gfx_tone.h"
 #include "ui/anim.h"
+#include "ui/brood.h"
+#include "ui/friends.h"
 #include "ui/jelly_draw.h"
 #include "ui/screen.h"
+#include "ui/sound.h"
 #include "ui/world.h"
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <vector>
 
 namespace ui {
@@ -84,6 +89,7 @@ struct State {
     int from = Glass, to = Glass;
     float t = 1, over = kOnChoice;          /* how far, and how long it takes */
     bool begun = false, asked = false;      /* asked: somebody chose just now */
+    float block = 1;                        /* how large the posters are, of what they were (block()) */
     std::unique_ptr<World> place[2];        /* what `from` and `to` live in: one and the same for the day and night of one place */
     int family[2] = {-1, -1};
     World::See see;
@@ -96,6 +102,31 @@ struct State {
     bool pictured = false;                  /* the page's ground is a title's own picture */
     Rgb poster{1, 0.18f, 0.25f};            /* the colour of the picture he is on */
     Rgb neon{1, 0.18f, 0.25f};              /* the light as it is just now */
+
+    /* JELLY5_FRIENDS_V1 */
+    std::vector<gfx::Rect> cards;           /* the page's posters, as they were drawn last */
+    std::vector<Point> food;
+    gfx::Point finger, finger_was;
+    bool touched = false;                   /* he has a finger there, this frame */
+    float finger_on = 0, finger_lay = 0;    /* how much of it is to be seen; how long it has only lain there */
+    struct Ripple {
+        Point at;
+        float t = 1;
+    } ripple[4];
+    int next_ripple = 0;
+    bool clear = false, laid = false;
+    /* JELLY5_CINEMA_V1, JELLY5_TIDES_V1 */
+    World::Title title;                     /* what he is on, or was last */
+    bool titled = false;                    /* he is, this frame */
+    double title_since = 0, title_seen = -100;
+    std::vector<World::Title> bills;
+    Weather weather;
+    struct {
+        int kind = -1;
+        double since = 0;
+        Medusa m;
+        gfx::Drawing d, light;
+    } notice;
 
     Sign sign[Kinds];
     double lit_at[Kinds] = {};              /* since when the lights at the top are on */
@@ -171,11 +202,11 @@ gfx::Tone tone_of(int kind)
         t.wide = 0xe4f3f5;
         break;
     case Premiere:
-        t.dark = 0x120308, t.light = 0xf8ebd2;
-        t.accent = t.life = 0xe6ae45;
+        t.dark = 0x0d080a, t.light = 0xf8ebd2;
+        t.accent = t.life = 0xf0a040;
         t.bad = 0xff5f4a, t.warm = 0xffd27a, t.good = 0xa4cf7a;
         t.picture = 0xfff6e8, t.wide = 0xc4a090;
-        t.corner = 12;
+        t.corner = 6;
         break;
     case Arcade:
         t.dark = 0x080414, t.light = 0xe9f4ff;
@@ -269,20 +300,26 @@ void station_panel(const gfx::Rect &r, float a, float lift)
     gfx::fill({r.x + r.w - line + 1, r.y + r.h - arm + 1, line, arm}, alpha(g.line, a));
 }
 
+/* Black glaze, lined in the orange of the clay; what is large has a key above and below. */
 void premiere_panel(const gfx::Rect &r, float a, float lift)
 {
-    const float least = std::min(r.w, r.h), bite = std::min(15.f, 0.22f * least);
+    const float least = std::min(r.w, r.h), bite = std::min(13.f, 0.20f * least);
     const Outline o = ticket(r, bite);
     if (lift > 0) {
-        gfx::shape(o.p, o.n, middle(r), alpha(0xfff2c464u, 0.42f * a * lift), alpha(0xffb9781fu, 0.42f * a * lift));
-        gfx::stroke(o.p, o.n, 2.4f, alpha(0xffffe2a0u, a * lift), alpha(0xffffe2a0u, a * lift), true);
+        gfx::shape(o.p, o.n, middle(r), alpha(0xfff59a4cu, 0.62f * a * lift), alpha(0xffc4551cu, 0.62f * a * lift));
+        gfx::stroke(o.p, o.n, 2.2f, alpha(0xffffd9a0u, a * lift), alpha(0xffffd9a0u, a * lift), true);
         return;
     }
-    gfx::shape(o.p, o.n, middle(r), alpha(0xff3d0f1bu, 0.93f * a), alpha(0xff1c060du, 0.95f * a));
-    gfx::stroke(o.p, o.n, 1.8f, alpha(0xffd9a23cu, 0.8f * a), alpha(0xffd9a23cu, 0.8f * a), true);
-    if (least > 110) {      /* a second line, a little way in */
-        const Outline in = ticket({r.x + 8, r.y + 8, r.w - 16, r.h - 16}, bite);
-        gfx::stroke(in.p, in.n, 1.2f, alpha(0xffd9a23cu, 0.32f * a), alpha(0xffd9a23cu, 0.32f * a), true);
+    gfx::shape(o.p, o.n, middle(r), alpha(0xff1c1113u, 0.93f * a), alpha(0xff0c0809u, 0.95f * a));
+    gfx::stroke(o.p, o.n, 1.8f, alpha(0xffe8702cu, 0.85f * a), alpha(0xffe8702cu, 0.85f * a), true);
+    if (least > 150 && r.w > 200) {
+        static gfx::Drawing d;
+        d.clear();
+        const uint32_t c = alpha(0xffe8702cu, 0.62f * a);
+        const float in = bite + 6;
+        attic::key(d, {r.x + in, r.y + 18}, {r.x + r.w - in, r.y + 18}, 11, c);
+        attic::key(d, {r.x + in, r.y + r.h - 7}, {r.x + r.w - in, r.y + r.h - 7}, 11, c);
+        d.draw(0, 0, 1);
     }
 }
 
@@ -353,25 +390,28 @@ void brackets(const gfx::Rect &r, float out, float arm, float width, uint32_t c)
             gfx::fill({x, y, width, arm}, c);
 }
 
-/* A cinema's frame: light bulbs round it, and a light that runs along them. */
-void bulbs(const gfx::Rect &r, float out, float each, float a, double now)
+/* A Greek key, all the way round, that goes along by itself; and a light that goes ahead of it. */
+void key_round(const gfx::Rect &r, float out, float high, float a, double now)
 {
     static gfx::Drawing d, light;
     d.clear();
     light.clear();
     const gfx::Rect o{r.x - out, r.y - out, r.w + 2 * out, r.h + 2 * out};
-    const int nx = std::max(2, (int)std::lround(o.w / each)), ny = std::max(2, (int)std::lround(o.h / each)), n = 2 * (nx + ny);
-    const float k = std::max(0.6f, each / 26);
-    for (int i = 0; i < n; i++) {
-        const float x = i < nx ? (float)i / (float)nx : i < nx + ny ? 1 : i < 2 * nx + ny ? 1 - (float)(i - nx - ny) / (float)nx : 0;
-        const float y = i < nx ? 0 : i < nx + ny ? (float)(i - nx) / (float)ny : i < 2 * nx + ny ? 1 : 1 - (float)(i - 2 * nx - ny) / (float)ny;
-        const Point q{o.x + o.w * x, o.y + o.h * y};
-        const float run = 0.5f + 0.5f * std::cos(2 * kPi * ((float)std::fmod(now * 0.8, 1.0) - (float)i / 4)), on = 0.45f + 0.55f * run * run;
-        Point ring[8];
-        for (int e = 0; e < 8; e++)
-            ring[e] = {q.x + 4.6f * k * std::cos(kPi * (float)e / 4), q.y + 4.6f * k * std::sin(kPi * (float)e / 4)};
-        d.shape(ring, 8, q, alpha(blend(0xff8a5a18u, 0xfffff3d0u, on), a), alpha(blend(0xff5c3a10u, 0xffffc458u, on), a));
-        light.glow(q, 19 * k, 19 * k, alpha(0xffffb347u, 0.50f * on * a));
+    const Point c[4] = {{o.x, o.y}, {o.x + o.w, o.y}, {o.x + o.w, o.y + o.h}, {o.x, o.y + o.h}};
+    const float run = (float)std::fmod(now * 0.55, 1.0);
+    for (int i = 0; i < 4; i++) {
+        attic::key(d, c[i], c[(i + 1) % 4], high, alpha(0xffffc450u, a), run);
+        /* at each corner a small square, with an eye in it */
+        const Point m{c[i].x + (i == 0 || i == 3 ? -high / 2 : high / 2), c[i].y + (i < 2 ? -high / 2 : high / 2)};
+        const Point q[4] = {{m.x - high / 2, m.y - high / 2}, {m.x + high / 2, m.y - high / 2}, {m.x + high / 2, m.y + high / 2}, {m.x - high / 2, m.y + high / 2}};
+        d.shape(q, 4, m, alpha(0xffffc450u, a), alpha(0xffe89a30u, a));
+        attic::disc(d, m, 0.24f * high, alpha(0xff140c0eu, a));
+    }
+    const float per = 2 * (o.w + o.h);
+    for (int i = 0; i < 14; i++) {
+        const float at = std::fmod(((float)std::fmod(now * 0.21, 1.0) - 0.007f * (float)i + 1) * per, per), f = 1 - (float)i / 14;
+        const Point p = at < o.w ? Point{o.x + at, o.y - high / 2} : at < o.w + o.h ? Point{o.x + o.w + high / 2, o.y + at - o.w} : at < 2 * o.w + o.h ? Point{o.x + 2 * o.w + o.h - at, o.y + o.h + high / 2} : Point{o.x - high / 2, o.y + per - at};
+        light.glow(p, 24 * f + 4, 24 * f + 4, alpha(0xffffc864u, 0.42f * f * f * a));
     }
     d.draw();
     gfx::push_light();
@@ -404,12 +444,22 @@ void draw_chosen(int kind, const gfx::Rect &r, float radius, float lift, float a
             gfx::rim(r, radius, 0.9f * a);
         }
     } else if (kind == Premiere) {
-        if (before) {
-            gfx::fill({r.x - 17, r.y - 17, r.w + 34, r.h + 34}, alpha(0xff2a0a12u, a), 10);
-            const Outline o = ticket({r.x - 17, r.y - 17, r.w + 34, r.h + 34}, 0.5f);
-            gfx::stroke(o.p, o.n, 1.8f, alpha(0xffd9a23cu, a), alpha(0xffd9a23cu, a), true);
-        } else {
-            bulbs(r, 9, 26, a, now);
+        /* a poster stands in its frame; a wide one, close under its row's name, has it on its own edge */
+        const bool wide = r.w > r.h;
+        if (before && !wide) {
+            gfx::fill({r.x - 20, r.y - 20, r.w + 40, r.h + 40}, alpha(0xff100a0cu, a), 4);
+            const Outline o = ticket({r.x - 20, r.y - 20, r.w + 40, r.h + 40}, 0.5f);
+            gfx::stroke(o.p, o.n, 1.8f, alpha(0xffe8702cu, a), alpha(0xffe8702cu, a), true);
+        } else if (!before) {
+            if (wide) {
+                const float in = 15, x = r.x - 3, y = r.y - 3, w = r.w + 6, h = r.h + 6;
+                const uint32_t dark = alpha(0xff100a0cu, a);
+                gfx::fill({x, y, w, in}, dark), gfx::fill({x, y + h - in, w, in}, dark);
+                gfx::fill({x, y + in, in, h - 2 * in}, dark), gfx::fill({x + w - in, y + in, in, h - 2 * in}, dark);
+                const Outline o = ticket({x, y, w, h}, 0.5f);
+                gfx::stroke(o.p, o.n, 1.6f, alpha(0xffe8702cu, a), alpha(0xffe8702cu, a), true);
+            }
+            key_round(r, wide ? -11.f : 4.f, wide ? 11.f : 12.f, a, now);
         }
     } else if (kind == Arcade) {
         if (!before) {
@@ -443,7 +493,7 @@ void mini_poster(int kind, int which, const gfx::Rect &r, float bright)
         const Rgb a = rgb_of(c), p = mixed(rgb_of(t.plain ? 0xffffffu : t.picture), {1, 1, 1}, bright);
         return packed({a.r * p.r, a.g * p.g, a.b * p.b});
     };
-    const float radius = kind == Station || kind == Arcade ? 3 : kind == Premiere ? 10 : 16;
+    const float radius = kind == Station || kind == Arcade ? 3 : kind == Premiere ? 5 : 16;
     const Point m{r.x + r.w / 2, r.y + r.h * 0.42f};
     gfx::fill_vgradient(r, seen(kSky[which][0]), seen(kSky[which][1]), radius);
     const uint32_t c = seen(kThing[which]), dark = seen(blend(kSky[which][0], 0xff000000u, 0.45f));
@@ -502,7 +552,7 @@ void mini_page(int kind, float chosen_x, float a, double now, double since, Sign
     for (int i = 0; i < 5; i++)     /* (words too small to read) */
         gfx::fill({i ? 846 + 146.f * (float)(i - 1) : 664.f, 89, i ? 84.f + 22 * (float)((i * 5) % 3) : 86.f, 10}, alpha(0xffffffffu, i ? 0.42f : 0.92f), 5);
     gfx::pop_plain();
-    const float w = 250, h = 375, gap = 44;
+    const float room = kind == Glass ? 1 : s.block, w = 250 * room, h = 375 * room, gap = 294 - w;
     const int on = (int)std::lround(chosen_x);
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < 6; i++) {
@@ -530,7 +580,7 @@ const char *name_of(int kind)
     case Glass: return T("Glass");
     case Station: return T("Den druknede stasjonen");
     case Reef: return T("Solrevet");
-    case Premiere: return T("Premiere");
+    case Premiere: return T("Atlantis");
     case Arcade: return T("Arkade");
     case Abyss: return T("Dypet");
     default: return "";
@@ -543,7 +593,7 @@ const char *words_of(int kind)
     case Glass: return T("Jelly5 som det alltid har vært");
     case Station: return T("Neon, kringkastingsmaster og en båt med lykt på havets bunn");
     case Reef: return T("Det samme stedet i sollys, grodd over av koraller");
-    case Premiere: return T("Fløyel, gull og lyspærer rundt filmen du har valgt");
+    case Premiere: return T("Kinoen i Atlantis: marmor, gull og rød fløyel på havets bunn");
     case Arcade: return T("Neonhorisont, firkantede maneter og en rekord å slå");
     case Abyss: return T("Helt svart, og bare det som lyser");
     default: return "";
@@ -580,11 +630,18 @@ gfx::Tone life_tone()
     if (of.plain || (of.life & 0xffffffu) == 0xff2d3fu)
         return t;                       /* red, as it was drawn */
     t.plain = false;
-    t.dark = kind() == Premiere ? 0x120308 : 0x000000, t.light = 0xf2efec;
+    t.dark = kind() == Premiere ? 0x0d080a : 0x000000, t.light = 0xf2efec;
     t.accent = t.life = t.bad = of.life;
     return t;
 }
 void tones_back() { gfx::set_tones(tone_of(s.from), tone_of(s.to), share()); }
+/* JELLY5_ROOM_V1 */
+Block block(float w, float h, float gap, float spread, float least)
+{
+    const float k = gfx::vr_scene() ? 1 : std::max(least, 1 - (1 - s.block) * (1 - part_of(Glass)));
+    return {w * k, h * k, gap + spread * w * (1 - k), h * (1 - k)};
+}
+
 float dimmed() { return s.choice.dim ? std::min(1.f, part_of(Station) + part_of(Abyss)) : 0; }
 
 static bool s_alone = false;
@@ -646,12 +703,169 @@ uint32_t light_bar()
     }
 }
 
+/* --- what lives there ---------------------------------------------------------------------------------------- */
+
+void cards(std::vector<gfx::Rect> &list) { s.cards.swap(list); }
+void all_clear(bool is) { s.clear = is; }
+
+void finger(gfx::Point at, bool on)
+{
+    if (on && !s.touched && s.finger_on < 0.02f)
+        s.finger_was = at, s.finger_lay = 9;       /* (it has to move before it counts: a thumb may rest there) */
+    s.touched = on;
+    if (on)
+        s.finger = at;
+}
+
+void feed(gfx::Point at)
+{
+    if (!has_world())
+        return;
+    s.ripple[s.next_ripple = (s.next_ripple + 1) % 4] = {at, 0};
+    sound::play(sound::Bubble, at.x / gfx::W, 1 - 2 * at.y / gfx::H);
+    for (int i = 0; i < 7 && s.food.size() < 28; i++) {
+        const double n = s.see.now * 60 + i * 7.3;
+        s.food.push_back({at.x + 46 * jelly::drift(n, 61), at.y + 34 * jelly::drift(n, 62)});
+    }
+}
+
+const Brood *brood()
+{
+    const auto &p = s.place[1] ? s.place[1] : s.place[0];
+    return p ? p->brood() : nullptr;
+}
+
+Brood *crowd() { return const_cast<Brood *>(brood()); }        /* (it is the place's own, and that is ours) */
+
+/* What the places are told of it, once a frame. */
+static void lives(World::See &see, double now, float dt)
+{
+    static const std::vector<gfx::Rect> none;
+    see.cards = s.clear ? &none : &s.cards;
+    see.food = &s.food;
+    see.lured = friends::cartridge_in();
+    /* The finger: it is there while it moves, and for a while after. */
+    const float went = s.touched ? std::hypot(s.finger.x - s.finger_was.x, s.finger.y - s.finger_was.y) : 0;
+    if (went > 14) {
+        if (s.finger_lay > 0.3f)
+            s.ripple[s.next_ripple = (s.next_ripple + 1) % 4] = {s.finger, 0};
+        s.finger_was = s.finger, s.finger_lay = 0;
+    } else {
+        s.finger_lay += dt;
+    }
+    s.finger_on = ease(s.finger_on, s.touched && s.finger_lay < 5 ? 1.f : 0.f, s.touched ? 7 : 2.5f, dt);
+    see.finger = s.finger, see.finger_on = s.finger_on;
+    for (State::Ripple &r : s.ripple)
+        r.t = std::min(1.f, r.t + dt / 1.1f);
+    /* what he has dropped in sinks, as the water goes */
+    for (size_t i = s.food.size(); i-- > 0;) {
+        Point &p = s.food[i];
+        const Point by = current_at(p, now);
+        p.x += by.x * dt, p.y += (15 + by.y + 5 * jelly::drift(now * 0.4, 7100 + (uint32_t)i)) * dt;
+        if (p.y > gfx::H + 20)
+            s.food.erase(s.food.begin() + (long)i);
+    }
+    if (!has_world())
+        s.food.clear();
+    else if (s.choice.life > 0)
+        friends::tick(dt, (int64_t)std::time(nullptr), see.season, see.lured);
+    if (s.notice.kind < 0 && has_world()) {
+        s.notice.kind = friends::news();
+        s.notice.since = now;
+        if (s.notice.kind >= 0) {
+            s.notice.m = Medusa();
+            s.notice.m.kind = s.notice.kind, s.notice.m.size = 62;
+            s.notice.m.put({0, 0}, 0.5f, 5);
+        }
+    }
+}
+
+/* Light under his finger, and rings on the water; what he has dropped in; the names of those that
+ * have come up to look at him; and somebody new for the book. */
+static void draw_lives(float a)
+{
+    const double now = s.see.now;
+    static gfx::Drawing d;
+    d.clear();
+    const uint32_t c = sign_look(kind()).core;
+    if (s.finger_on > 0.02f) {
+        const float breath = 1 + 0.08f * (float)std::sin(now * 3.1);
+        d.glow(s.finger, 150 * breath, 150 * breath, alpha(c, 0.20f * s.finger_on * a));
+        d.glow(s.finger, 34, 34, alpha(0xffffffffu, 0.42f * s.finger_on * a));
+    }
+    for (const State::Ripple &r : s.ripple) {
+        if (r.t >= 1)
+            continue;
+        gfx::Inked p[40];
+        for (int i = 0; i < 40; i++)
+            p[i] = {r.at.x + (14 + 130 * r.t) * std::cos(2 * kPi * (float)i / 40), r.at.y + (14 + 130 * r.t) * std::sin(2 * kPi * (float)i / 40), 2.4f, alpha(c, 0.55f * (1 - r.t) * (1 - r.t) * a)};
+        d.line(p, 40, true);
+    }
+    for (size_t i = 0; i < s.food.size(); i++) {
+        const float r = 5 + 1.6f * jelly::drift(now * 2, 7200 + (uint32_t)i);
+        d.glow(s.food[i], 2.6f * r, 2.6f * r, alpha(0xffffc96au, 0.40f * a));
+        d.glow(s.food[i], r, r, alpha(0xfffff4d8u, 0.95f * a));
+    }
+    if (!d.empty()) {
+        gfx::push_light();
+        d.draw();
+        gfx::pop_light();
+    }
+    if (const Brood *b = brood())
+        for (const Brood::One &o : b->all()) {
+            const friends::Friend *f = friends::by(o.who);
+            const float near = clamp01((o.z - 1.02f) / 0.14f);
+            if (!f || near <= 0.02f)
+                continue;
+            gfx::text(o.at.x, o.at.y + 0.62f * o.s() + 26, f->name, {gfx::SemiBold, 21}, alpha(0xffffffffu, 0.72f * near * o.seen * a), 1);
+        }
+    auto &n = s.notice;
+    if (n.kind < 0)
+        return;
+    const float t = (float)(now - n.since);
+    if (t > 8.5f) {
+        n.kind = -1;
+        return;
+    }
+    const float in = smoothstep(clamp01(t / 0.5f)) * smoothstep(clamp01((8.5f - t) / 0.6f));
+    const ui::Kind &k = kind_of(n.kind);
+    const gfx::TextStyle big{gfx::Bold, 30}, small{gfx::SemiBold, 20};
+    const std::string what = std::string(T("Ny i boken")) + "  \xC2\xB7  " + friends::rarity_name(k.rarity);
+    const float wide = 190 + std::max(gfx::text_width(T(k.name), big), gfx::text_width(what, small));
+    const gfx::Rect r{64 - 40 * (1 - in), 912, wide, 116};
+    const uint32_t light = friends::rarity_colour(k.rarity);
+    gfx::push_opacity(in);
+    gfx::fill(r, 0xe60a0a10u, 22);
+    gfx::rim(r, 22, 0.8f);
+    gfx::glow({r.x + 76, r.y + 58}, 120, 92, alpha(light, 0.42f));
+    const Point heart{r.x + 78, r.y + 46};
+    n.m.swim({heart.x + 5 * jelly::drift(now * 0.5, 31), heart.y + 5 * jelly::drift(now * 0.4, 32)}, 0.45f, 1.2f, 1, false, {0, 0}, now, s.see.dt);
+    if (t < 0.1f)
+        n.m.put(heart, 0.5f, 5);
+    n.d.clear(), n.light.clear();
+    n.m.draw(n.d, n.light, own_coat(n.kind, 5), 1, now);
+    gfx::push_scissor(r);
+    n.d.draw();
+    gfx::push_light();
+    n.light.draw();
+    gfx::pop_light();
+    gfx::pop_scissor();
+    gfx::text(r.x + 154, r.y + 45, what, small, light);
+    gfx::text(r.x + 154, r.y + 82, T(k.name), big, 0xfff4f4f6u);
+    gfx::pop_opacity();
+}
+
 /* --- once a frame ------------------------------------------------------------------------------------------ */
 
 bool tick(double now, float dt, int minute, int month, int day)
 {
     dt = std::max(0.f, std::min(0.1f, dt));
     const Choice &c = s.choice;
+    {
+        static const float kBlocks[3] = {1, 0.84f, 0.70f};
+        const float size = kBlocks[std::max(0, std::min(2, c.blocks))];
+        s.block = s.begun ? ease(s.block, size, 7, dt) : size;
+    }
     const bool night = is_night(minute, c.from, c.to);
     int want = c.when == AlwaysDay ? c.day : c.when == AlwaysNight ? c.night : night ? c.night : c.day;
     want = s.trying >= 0 ? s.trying : want;
@@ -681,6 +895,7 @@ bool tick(double now, float dt, int minute, int month, int day)
         s.over = s.asked ? kOnChoice : kByClock;
     }
     s.asked = false;
+    s.laid = false;
     bool moving = false;
     if (s.t < 1) {
         s.t = std::min(1.f, s.t + dt / s.over);
@@ -756,10 +971,29 @@ bool tick(double now, float dt, int minute, int month, int day)
     if (s.trying == Reef && see.day_gone > 1)
         see.day_gone = 0.45f;               /* (tried on in the night: as it is by day) */
     see.best = c.best;
-    see.season = !c.seasons ? 0 : month == 12 && day >= 31 ? 3 : month == 1 && day == 1 ? 3 : month == 12 ? 1 : month == 10 && day >= 20 ? 2 : 0;
+    if (s.titled) {
+        s.title_seen = now;
+        if (now - s.title_since > 1 && !s.title.poster.empty() && (s.bills.empty() || !(s.bills.front() == s.title))) {
+            for (size_t i = s.bills.size(); i-- > 0;)
+                if (s.bills[i] == s.title)
+                    s.bills.erase(s.bills.begin() + (long)i);
+            s.bills.insert(s.bills.begin(), s.title);
+            if (s.bills.size() > 6)
+                s.bills.pop_back();
+        }
+    }
+    see.title = now - s.title_seen < 30 ? &s.title : nullptr;
+    see.title_since = s.title_since, see.title_seen = s.title_seen;
+    see.bills = &s.bills;
+    s.titled = false;
+    s.weather.live(now, has_world() ? dt : 0, friends::days_here((int64_t)std::time(nullptr)));
+    see.tide = s.weather.is();
+    current_is(see.tide.current);
+    see.season = c.season == NoSeason ? 0 : c.season != ByDate ? c.season : month == 12 && day >= 31 ? 3 : month == 1 && day == 1 ? 3 : month == 12 ? 1 : month == 10 && day >= 20 ? 2 : 0;
     const float n = part_of(Station) + part_of(Reef);
     s.night = n > 0 ? part_of(Station) / n : 1;
     see.night = s.night;
+    lives(see, now, dt);
     for (const auto &p : s.place)
         if (p)
             p->live(see);
@@ -784,12 +1018,20 @@ template <typename Draw> static void both(Draw draw)
 
 void page(float calm)
 {
+    if (s.laid)
+        return;
     s.see.calm = calm;
     s.pictured = s.see.pictured = false;
     both([&](World &w, float much) {
         w.back(s.see, much);
         w.near(s.see, much);
     });
+}
+
+void ground_first()
+{
+    page(0);
+    s.laid = true;
 }
 
 void quiet(const gfx::Rect &r) { s.hush = r; }
@@ -816,12 +1058,17 @@ void veil(const gfx::Rect &r, float much, float soft)
 
 void over_picture(float strength)
 {
+    if (s.laid)
+        return;
     s.pictured = s.see.pictured = true;
     both([&](World &w, float much) { w.near(s.see, much * strength); });
 }
 
 void eye_on(const gfx::Rect &r)
 {
+    const Point was = middle(s.eye_was), is = middle(r);
+    if (std::hypot(was.x - is.x, was.y - is.y) > 24)
+        sound::focus_at(is.x, is.y);        /* JELLY5_SOUND_V1 */
     s.eye = r;
     s.eyed = true;
 }
@@ -837,9 +1084,28 @@ void eye_colour(uint32_t rgb)
     s.poster = {up(c.r), up(c.g), up(c.b)};
 }
 
+bool wants_title() { return !gfx::vr_scene() && part_of(Premiere) > 0; }
+
+void eye_title(const World::Title &t)
+{
+    s.titled = true;
+    if (t == s.title && s.see.now - s.title_seen < 5)
+        return;
+    s.title = t;
+    s.title_since = s.see.now;
+}
+
+const Tides &tides() { return s.weather.is(); }
+Weather &weather() { return s.weather; }
+
 void over_all()
 {
     both([&](World &w, float much) { w.glass(s.see, much); });
+    if (has_world() && !gfx::vr_scene()) {
+        gfx::push_plain();
+        draw_lives(1);
+        gfx::pop_plain();
+    }
     if (!s.choice.tube || prevails() == Glass)
         return;
     /* An old television: its lines, and its corners in the dark. */
@@ -900,6 +1166,8 @@ void chosen(const gfx::Rect &r, float radius, float lift, float a, bool before)
         return;
     each_on([&](int i, float part) { draw_chosen(i, r, radius, lift, a * part, before, s.see.now); });
 }
+
+float under_chosen(float lift) { return gfx::vr_scene() ? 0 : 10 * lift * part_of(Premiere); }
 
 float brand(float x, float baseline, float size, float a, float *rest)
 {
@@ -967,6 +1235,24 @@ void standby(gfx::Point at, float a)
     gfx::pop_plain();
 }
 
+void closer(const gfx::Rect &r, gfx::Point at, float zoom, float a)
+{
+    if (!has_world() || a <= 0.01f)
+        return;
+    gfx::push_scissor(r);
+    gfx::push_place(r.x + r.w / 2 - at.x * zoom, r.y + r.h / 2 - at.y * zoom, zoom);
+    gfx::push_opacity(a);
+    Medusa::s_closer = zoom;
+    const float calm = s.see.calm;
+    s.see.calm = 0, s.see.own = 0.85f;
+    both([&](World &w, float much) { w.back(s.see, much), w.near(s.see, much), w.glass(s.see, much); });
+    s.see.calm = calm, s.see.own = 0;
+    Medusa::s_closer = 1;
+    gfx::pop_opacity();
+    gfx::pop_place();
+    gfx::pop_scissor();
+}
+
 /* --- for the settings ------------------------------------------------------------------------------------------- */
 
 void window(int kind, const gfx::Rect &r, float radius, bool looked_at, float a)
@@ -982,6 +1268,8 @@ void window(int kind, const gfx::Rect &r, float radius, bool looked_at, float a)
     w.seen = now;
     w.see = s.see;
     w.see.window = true;
+    w.see.cards = nullptr, w.see.food = nullptr, w.see.finger_on = 0, w.see.lured = false;
+    w.see.title = nullptr, w.see.bills = nullptr;
     w.see.quiet = {0, 0, 0, 0};
     w.see.open[0] = {200, 230, 1500, 160};
     w.see.opens = 1;
@@ -996,7 +1284,7 @@ void window(int kind, const gfx::Rect &r, float radius, bool looked_at, float a)
     const auto stop = [](int64_t n) { const int k = (int)(n % 8); return (float)(k < 5 ? k : 8 - k); };
     const float on = stop((int64_t)at) + (stop((int64_t)at + 1) - stop((int64_t)at)) * go;
     const float k = r.w / gfx::W;
-    w.see.eye = {kPad + 294 * on - 12, 500, 275, 412};
+    w.see.eye = {kPad + 294 * on - 12, 500, 275 * s.block, 412 * s.block};
     w.see.eye_since = now - 3;
     if (w.place)
         w.place->live(w.see);

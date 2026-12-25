@@ -688,9 +688,11 @@ void Home::draw_rows(float dt)
     std::vector<float> &row_top = m_row_top;
     poster_row.resize(n);
     row_top.assign(n + 1, 0.f);
+    /* Jelly5-IPTV, JELLY5_ROOM_V1: with a theme they are smaller, and there is more water between them */
+    const theme::Block wide_block = theme::block(kCardW, kCardH, kCardGap), poster_block = theme::block(kPosterW, kPosterH, kCardGap);
     for (size_t r = 0; r < n; r++) {
         poster_row[r] = posters(m_model.rows[r]);
-        row_top[r + 1] = row_top[r] + (poster_row[r] ? kPosterRowH : kRowH);
+        row_top[r + 1] = row_top[r] + (poster_row[r] ? kPosterRowH - 0.6f * poster_block.less : kRowH - 0.6f * wide_block.less);
     }
     float focus_top = 0;   /* the eased focus, between two rows' tops */
     if (n > 0) {
@@ -702,7 +704,8 @@ void Home::draw_rows(float dt)
     for (size_t r = 0; r < n; r++) {
         const HomeRow &row = m_model.rows[r];
         const bool poster = poster_row[r];
-        const float cw = poster ? kPosterW : kCardW, ch = poster ? kPosterH : kCardH;
+        const theme::Block &block = poster ? poster_block : wide_block;
+        const float cw = block.w, ch = block.h, gap = block.gap;
         const float ry = top + row_top[r] - focus_top;
         const float rel = (row_top[r] - focus_top) / (row_top[r + 1] - row_top[r]);   /* in rows of its own height */
         float a = 1.f;
@@ -725,8 +728,8 @@ void Home::draw_rows(float dt)
          * focus: a row is asked for more only then, and a small library has none. */
         const int coming = continues(row) && (m_discover || (int)r == m_row) ? 3 : 0;
         const float max_scroll = std::max(   /* (the room stays as focus leaves: the row does not shift) */
-            0.f, (float)(row.items.size() + (continues(row) ? 2 : 0)) * (cw + kCardGap) - kCardGap - (gfx::W - 2 * kPad));
-        m_scroll[r].to(std::min(max_scroll, (float)col * (cw + kCardGap)));
+            0.f, (float)(row.items.size() + (continues(row) ? 2 : 0)) * (cw + gap) - gap - (gfx::W - 2 * kPad));
+        m_scroll[r].to(std::min(max_scroll, (float)col * (cw + gap)));
         if (m_scroll[r].step(dt, 12.f))
             m_animating = true;
 
@@ -734,7 +737,7 @@ void Home::draw_rows(float dt)
         int focus_i = -1;
         int ahead = 0;
         for (size_t i = 0; i < row.items.size(); i++) {
-            const float cx = kPad + (float)i * (cw + kCardGap) - m_scroll[r].value;
+            const float cx = kPad + (float)i * (cw + gap) - m_scroll[r].value;
             if (cx > gfx::W + gfx::margin_x() + 20 && ahead < 6) {   /* the next cards to the right, fetched ahead */
                 ahead++;
                 prefetch_card(row.items[i], poster);
@@ -767,14 +770,14 @@ void Home::draw_rows(float dt)
             }
         }
         for (int i = 0; i < coming; i++) {
-            const float cx = kPad + (float)(row.items.size() + i) * (cw + kCardGap) - m_scroll[r].value;
+            const float cx = kPad + (float)(row.items.size() + i) * (cw + gap) - m_scroll[r].value;
             if (cx > gfx::W + gfx::margin_x() + 20)
                 break;
             draw_glass_placeholder({cx, cy, cw, ch}, kCardR, a * (1.f - 0.3f * i));
         }
         if (focus_i >= 0) {
             const jf::Item &it = row.items[focus_i];
-            const float cx = kPad + (float)focus_i * (cw + kCardGap) - m_scroll[r].value;
+            const float cx = kPad + (float)focus_i * (cw + gap) - m_scroll[r].value;
             Anim &lift = m_lift[it.id + "@" + std::to_string(r)];
             lift.to(1.f);
             if (lift.step(dt, 14.f))
@@ -789,7 +792,9 @@ void Home::draw_rows(float dt)
                 continue;
             }
             gfx::shadow(cr, kCardR * k, 26, 0.3f * lift.value * a, 10 * lift.value);
+            theme::chosen(cr, kCardR * k, lift.value, a, true);      /* Jelly5-IPTV, JELLY5_THEMES_V1 */
             draw_card_art(it, cr, kCardR * k, a);
+            theme::chosen(cr, kCardR * k, lift.value, a, false);
             gfx::vr_lift(cr, kCardR * k, 0.05f + 0.17f * lift.value, 1.5f, gfx::vr_key(it.id, (unsigned)r), true, a, 80);
             m_card = {cr, card_url(it), it.thumb_blurhash.empty() ? it.backdrop_blurhash : it.thumb_blurhash,
                       kCardR * k};
@@ -800,24 +805,24 @@ void Home::draw_rows(float dt)
                           alpha(0xffffffffu, a), 3);
             }
             /* Label under the focused card (concept: titles only on focus). */
-            const float la = a * lift.value;
+            const float la = a * lift.value, under = cr.y + cr.h;
             const bool ep = it.type == "Episode";
             if (it.type == "TvChannel") {   /* what airs, then where and when */
                 const jf::Item *p = it.now_on();
-                marquee_text(cr.x, cr.y + cr.h + 38, p ? p->name : it.name, {gfx::SemiBold, 22, cr.w}, alpha(kText, la),
+                marquee_text(cr.x, under + 38, p ? p->name : it.name, {gfx::SemiBold, 22, cr.w}, alpha(kText, la),
                              true);
                 std::string sub = (it.channel_number.empty() ? std::string() : it.channel_number + "  ") + it.name;
                 if (p)
                     sub += " \xC2\xB7 " + livetv::clock(p->start_utc) + "\xE2\x80\x93" + livetv::clock(p->end_utc);
-                marquee_text(cr.x, cr.y + cr.h + 66, sub, {gfx::Medium, 19, cr.w}, alpha(kText3, la), true);
+                marquee_text(cr.x, under + 66, sub, {gfx::Medium, 19, cr.w}, alpha(kText3, la), true);
                 continue;
             }
-            marquee_text(cr.x, cr.y + cr.h + 38, ep ? it.series_name : it.name, {gfx::SemiBold, 22, cr.w},
+            marquee_text(cr.x, under + 38, ep ? it.series_name : it.name, {gfx::SemiBold, 22, cr.w},
                          alpha(kText, la), true);
             if (ep) {
                 char sub[256];
                 std::snprintf(sub, sizeof sub, "S%d:E%d \xC2\xB7 %s", it.parent_index, it.index, it.name.c_str());
-                marquee_text(cr.x, cr.y + cr.h + 66, sub, {gfx::Medium, 19, cr.w}, alpha(kText3, la), true);
+                marquee_text(cr.x, under + 66, sub, {gfx::Medium, 19, cr.w}, alpha(kText3, la), true);
             }
         }
     }

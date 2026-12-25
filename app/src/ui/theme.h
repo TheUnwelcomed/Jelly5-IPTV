@@ -17,14 +17,16 @@
 #include "gfx/gfx_tone.h"
 #include "gfx/gfx.h"
 #include "ui/sign.h"
+#include "ui/world.h"
 
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace ui {
 
-class World;
+class Brood;
 
 namespace theme {
 
@@ -32,13 +34,15 @@ enum Kind {
     Glass,         /* the app's own look */
     Station,       /* the drowned television station, at night */
     Reef,          /* the same place in the sunlight, grown over */
-    Premiere,      /* a cinema of velvet and gold */
+    Premiere,      /* the cinema of Atlantis: marble, gold and red velvet, painted by Athenians */
     Arcade,        /* a games arcade: neon, a grid to the horizon, everything in square dots */
     Abyss,         /* the deep sea: black, and what glows in it */
     Kinds
 };
 enum When { ByClock, AlwaysDay, AlwaysNight };
 enum Neon { Red, Amber, Green, Aqua, Violet, Pink, FromPoster, Neons };
+
+enum Season { ByDate, December, Pumpkins, FireworksOn, NoSeason, Seasons };
 
 /* What the viewer has chosen (Innstillinger, Tema). */
 struct Choice {
@@ -49,7 +53,8 @@ struct Choice {
     int mood = 1;                           /* 0 sleepy, 1 curious, 2 playful */
     bool dim = true;                        /* pictures are calmer at night */
     bool tube = false;                      /* an old television's lines and glow over it all */
-    bool seasons = true;                    /* lights on the masts in December, and so on */
+    int season = 0;                         /* lights on the masts, and so on: a Season */
+    int blocks = 1;                         /* the posters: 0 as they always were, 1 smaller, 2 small (block()) */
     bool light_bar = true;                  /* the controller's light goes along */
     std::string sign;                       /* what the lights at the top say; empty: Jelly5's name */
     int best = 0;                           /* the best score in the console's own game (ui/adrift_game.h) */
@@ -83,6 +88,8 @@ double now();                               /* of the last tick */
 void page(float calm = 1);
 /* The page's ground is a title's own picture: less of it, and only what does not hide it. */
 void over_picture(float strength = 1);
+/* The place is laid before the page is, once: what the page lays then is no more than that. */
+void ground_first();
 /* Something to read stands there on the page's bare ground: nobody swims before it. */
 void quiet(const gfx::Rect &r);
 /* And there is so much of it, and so small, that the place itself is dimmed behind it: so much, its
@@ -92,6 +99,9 @@ void veil(const gfx::Rect &r, float much, float soft);
 void eye_on(const gfx::Rect &r);
 /* The colour of the picture he is on (a BlurHash's first one), for a neon that goes along with it. */
 void eye_colour(uint32_t rgb);
+/* JELLY5_CINEMA_V1: the title he is on, for a place that has a screen; whether there is one. */
+bool wants_title();
+void eye_title(const World::Title &t);
 /* Everything is drawn: what is between that and the viewer. */
 void over_all();
 
@@ -100,6 +110,16 @@ void over_all();
 float panel(const gfx::Rect &r, float radius, float a, bool shadow, float lift);
 /* Round a poster that has the focus so much; before: under it, else over it. */
 void chosen(const gfx::Rect &r, float radius, float lift, float a, bool before);
+/* JELLY5_ROOM_V1: the posters and the cards leave room for those who live behind them: each is so much
+ * smaller, and the next one stands so much further off: by `spread` of what it has lost. As they always
+ * were without a theme, and in PS VR2. */
+struct Block {
+    float w, h, gap;
+    float less;                         /* so much lower than it was */
+};
+Block block(float w, float h, float gap, float spread = 0.55f, float least = 0);
+/* So much further down what is written under it goes, where that reaches out below. */
+float under_chosen(float lift);
 /* The name, where the wordmark stands (its letters `size` high in type); returns its width, or 0:
  * the wordmark is to be drawn, `rest` of it. */
 float brand(float x, float baseline, float size, float a, float *rest);
@@ -119,6 +139,23 @@ Sign::Look sign_look(int kind);
 /* The page is to go adrift now (ui/adrift.h), as if nobody were there; the main loop takes it. */
 void leave_alone();
 bool take_alone();
+
+/* --- JELLY5_FRIENDS_V1: what lives there --------------------------------------------------------- */
+
+/* The posters the page has drawn, once a frame, as they were in the last. */
+void cards(std::vector<gfx::Rect> &list);
+/* He has a finger on the touchpad: there, on the glass. Not for long if it only lies there. */
+void finger(gfx::Point at, bool on);
+/* He drops something in there for them. */
+void feed(gfx::Point at);
+/* Who lives in the place that is on, or null; and for one who wants something of them. */
+const Brood *brood();
+Brood *crowd();
+/* A window on that place, somewhere in it, so many times larger. */
+void closer(const gfx::Rect &r, gfx::Point at, float zoom, float a);
+/* The page is not there: they have all the water to themselves. */
+void all_clear(bool is);
+
 /* What is drawn there has the colours of the theme's own jellyfish, on a black ground; and the
  * theme's own again. */
 gfx::Tone life_tone();
@@ -127,6 +164,9 @@ void tones_back();
 float dimmed();
 /* The controller's light, 0xRRGGBB; 0: as ever. */
 uint32_t light_bar();
+/* JELLY5_TIDES_V1: the weather out there, and somebody who wants it another way (ui/adrift.h). */
+const Tides &tides();
+Weather &weather();
 
 } // namespace theme
 } // namespace ui

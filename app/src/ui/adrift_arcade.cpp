@@ -6,6 +6,10 @@
  * switched its console on and plays: a beat of its bell is a press. The game is a real one
  * (ui/adrift_game.h), it loses now and then, and whoever comes by may play it with ✕. The best
  * score is kept, and whose it was.
+ *
+ * JELLY5_FRIENDS_V1: once in a while something golden goes by in it. For the jellyfish that is only
+ * a glimpse; a viewer can have it, if he gets it and carries it far enough (ui/friends.h). Then it
+ * comes out of the console itself.
  */
 #include "app/i18n.h"
 #include "app/settings.h"
@@ -13,8 +17,11 @@
 #include "nuvio_input.h"
 #include "ui/adrift_game.h"
 #include "ui/adrift_stage.h"
+#include "ui/friends.h"
 #include "ui/screen.h"
 #include "ui/sign.h"
+#include "ui/small_console.h"
+#include "ui/sound.h"
 
 #include <algorithm>
 #include <cmath>
@@ -107,6 +114,19 @@ public:
         s.hush = ease(s.hush, m_light.open, 2, dt);
         if (m_light.open < 1)
             return;
+        if (m_prize >= 0) {                 /* the game waits: there is something to look at */
+            m_prize += dt;
+            s.jelly.cartridge = m_prize < kOut ? 1 - smoothstep((m_prize - 0.5f) / (kOut - 0.5f)) : m_prize > kBack ? smoothstep((m_prize - kBack) / 0.8f) : -1.f;
+            if (m_prize > kBack + 0.8f && !m_clicked)
+                m_clicked = true, s.jelly.flash(1), s.jelly.whirl(m_side * 4);
+            if (m_prize > kBack + 2.0f)
+                m_prize = -1, m_ready = 1.4f;
+            return;
+        }
+        if (m_ready > 0) {                  /* and goes on where it was */
+            m_ready -= dt;
+            return;
+        }
         /* the game: it begins again by itself, when who had it is gone */
         m_waits = std::max(0.f, m_waits - dt);
         if (m_game.out() && m_waits <= 0) {
@@ -119,11 +139,25 @@ public:
             beat(s);
         const bool was = m_game.out();
         const int ate = m_game.ate(), past = m_game.past();
+        const DriftGame::Gold gold = m_game.gold();
         m_game.step(dt);
+        if (m_game.gold() != gold && m_game.gold() == DriftGame::Carried) {
+            s.jelly.flash(0.7f);
+            sound::play(sound::Glint);
+        }
+        if (m_game.gold() != gold && m_game.gold() == DriftGame::Won && m_his) {
+            friends::win_cartridge();
+            m_prize = 0, m_clicked = false;
+            sound::play(sound::Prize);
+            s.jelly.flash(1);
+            s.jelly.whirl(m_side * 5);
+        }
         m_shake = std::max(0.f, m_shake - 2.2f * dt);
         m_tasty = std::max(0.f, m_tasty - 3 * dt);
-        if (m_game.ate() != ate)
+        if (m_game.ate() != ate) {
             m_tasty = 1;
+            sound::play(sound::Eat, 0.5f, std::min(1.f, 0.1f * (float)(m_game.ate() % 10)));
+        }
         if (m_game.past() != past && m_game.past() % 10 == 0)
             s.jelly.whirl(m_side * 1.6f);          /* it is rather pleased with itself */
         if (m_game.out() && !was)
@@ -141,12 +175,12 @@ public:
             s.draw_light(m_light, nullptr, 1);
             const float a = s.here * smoothstep((m_light.open - 0.6f) / 0.4f);
             if (a > 0)
-                field(s, a);
+                field(s, a * (m_prize >= 0 ? 1 - 0.78f * smoothstep((m_prize - 1) / 1.2f) * smoothstep((kBack + 1.6f - m_prize) / 0.8f) : 1.f));
             s.draw_light_lines(m_light, 1);
             s.draw_beam(m_light, 1);
             const float w = m_light.corner[1].x - m_light.corner[0].x;
             const bool blink = m_his || std::fmod(s.now, 1.6) < 1.05;
-            if (a > 0 && blink) {
+            if (a > 0 && blink && m_prize < 0) {
                 std::vector<PadHint> hints{{PadButton::Cross, !m_his ? T("Spill selv") : m_game.out() ? T("En gang til") : T("Svøm")}};
                 if (m_his)
                     hints.push_back({PadButton::Circle, T("Tilbake")});
@@ -155,6 +189,7 @@ public:
         }
         gfx::push_opacity(s.here);
         s.jelly.draw_large(s.view);
+        prize(s);
         gfx::pop_opacity();
         s.motes(true);
     }
@@ -166,12 +201,15 @@ public:
         return (m_his ? T("du spiller") : T("ingen ser på")) + std::string(" : hi ") + n;
     }
 
+    bool busy(const Stage &) const override { return m_his || m_prize >= 0 || m_ready > 0; }
     bool input(Stage &s, uint32_t pressed) override
     {
         if (m_light.open < 1)
             return false;
         if (pressed & (NUVIO_BTN_CIRCLE | NUVIO_BTN_OPTIONS))
             return false;
+        if (m_prize >= 0 || m_ready > 0)
+            return true;
         if (!(pressed & NUVIO_BTN_CROSS))
             return m_his && !m_game.out();       /* (a thumb that slips does not end his game) */
         if (!m_his || (m_game.out() && m_game.over() > 0.7f)) {
@@ -187,7 +225,9 @@ public:
 private:
     void start(Stage &s)
     {
-        m_game.start((uint32_t)(s.chance() * 4e9f));
+        /* (in its own games it can be seen now and then, and never be had) */
+        const int gold = m_his ? friends::gold_after() : !friends::has_cartridge() && s.chance() < 0.3f ? 4 + (int)(14 * s.chance()) : -1;
+        m_game.start((uint32_t)(s.chance() * 4e9f), gold);
         m_score = 0;
         m_record = false;
         m_since = s.now;
@@ -197,6 +237,8 @@ private:
     void beat(Stage &s)
     {
         m_game.beat();
+        if (m_his)                          /* (its own game it plays without a sound: one may be reading) */
+            sound::play(sound::Bubble, 0.4f, 1 - 2 * m_game.y() / DriftGame::kHigh);
         s.jelly.beat_on();
         s.jelly.flash(0.16f);
     }
@@ -207,7 +249,11 @@ private:
         m_waits = 3.4f;
         m_started = false;
         m_out_at = s.now;
+        if (m_his)
+            sound::play(sound::Bump);
         s.jelly.flash(0.8f);
+        if (m_his)
+            friends::tried(m_game.past());
         if (m_game.score() > m_best) {
             m_best = m_game.score();
             m_best_is_his = m_his;
@@ -259,8 +305,17 @@ private:
         d.box(0, DriftGame::kFloor, wide, high - DriftGame::kFloor, 0xff2a0a11u);
         for (int i = 0; i < 34; i++)
             d.box(std::floor(std::fmod((float)i * 4 + 4000 - std::fmod(far, 4000.f), 136.f) - 4), DriftGame::kFloor, 2, 1, kRed, 0.8f);
+        if (m_game.gold() == DriftGame::Drifts)
+            golden(d, s, m_game.gold_x(), m_game.gold_y());
+        else if (m_game.gold() == DriftGame::Carried && !m_game.out())
+            golden(d, s, DriftGame::kAt + 0.8f * std::sin((float)std::fmod(s.now * 5, 2.0 * kPi)), m_game.y() + 8);
         one(d, s);
         d.box(0, 0, wide, 8, 0xff140408u, 0.72f);        /* (the score is read over whatever there is) */
+        if (m_game.gold() == DriftGame::Carried)         /* so far there still is to go */
+            for (int i = 0; i < DriftGame::kCarry; i++) {
+                const bool done = i < DriftGame::kCarry - m_game.gold_left();
+                d.box(46 + 4.5f * (float)i, 3, 3, 3, done ? 0xffffd76cu : 0xff7a4a14u, done ? 1.f : 0.8f);
+            }
         d.flush();
         letters(s, from, step, a);
     }
@@ -283,6 +338,62 @@ private:
             for (int j = 0; j < 3; j++)
                 d.box(std::floor(r.x - half + 1.5f + 2.6f * (float)k + (float)j * 0.5f * std::sin((float)std::fmod(s.now * 3, 2.0 * kPi) + (float)k)), above ? edge + (float)j - 0.5f : edge - (float)j - 1, 1, 1, j == 2 ? 0xffffffffu : 0xffffb7bdu);
         (void)way;
+    }
+
+    /* The gold: a small cartridge that glimmers. */
+    void golden(Dots &d, const Stage &s, float x, float y) const
+    {
+        static const char *const kIs[8] = {".#####.", "#ooooo#", "#o***o#", "#o*o*o#", "#o***o#", "#ooooo#", "#ooooo#", "##.#.##"};
+        const float left = std::floor(x - 3), top = std::floor(y - 4), go = (float)std::fmod(s.now * 1.6, 2.4) * 8 - 3;
+        for (int i = 0; i < 6; i++) {
+            const float t = (float)std::fmod(s.now * 0.9 + i / 6.0, 1.0), w = 2 * kPi * noise(61, i + 6 * (int)(s.now * 0.9 + i / 6.0));
+            d.box(std::floor(x + std::cos(w) * (5 + 5 * t)), std::floor(y + std::sin(w) * (5 + 5 * t)), 1, 1, 0xffffe9a8u, 0.9f * (1 - t));
+        }
+        for (int j = 0; j < 8; j++)
+            for (int i = 0; i < 7; i++)
+                if (kIs[j][i] != '.') {
+                    const uint32_t c = kIs[j][i] == '#' ? 0xffffd76cu : kIs[j][i] == '*' ? 0xfffff6d8u : 0xffdf921cu;
+                    const float shine = std::max(0.f, 1 - std::fabs((float)(i + j) - go) / 1.6f);
+                    d.box(left + (float)i, top + (float)j, 1, 1, gfx::mesh_mix(c, 0xffffffffu, 0.85f * shine));
+                }
+    }
+
+    /* What he won: up out of the slot, before him, and back into it. */
+    void prize(const Stage &s) const
+    {
+        if (m_prize < 0)
+            return;
+        const jelly::Stand box = s.jelly.console();
+        const float up = smoothstep((m_prize - kOut) / 1.5f) * (1 - smoothstep((m_prize - kBack + 1.5f) / 1.5f));
+        const float shown = smoothstep((m_prize - kOut - 0.9f) / 0.7f) * (1 - smoothstep((m_prize - kBack + 1.9f) / 0.6f));
+        constexpr float slot = 64;      /* (so high over a console's foot is its middle, when it is out) */
+        const Vec from = box(Vec{0, slot, 0}), to = s.from_screen(gfx::W / 2, 372, 70);
+        gfx::push_plain();
+        if (m_prize >= kOut && m_prize <= kBack) {
+            const float scale = 1 + 2.1f * up, turn = box.turn + (float)std::sin(0.9 * (m_prize - kOut)) * 0.9f * up + 0.25f * up;
+            const Vec at = from + (to - from) * up + Vec{0, 26 * (float)std::sin(kPi * up) + 2.5f * up * (float)std::sin(s.now * 1.7), 0};
+            const jelly::Stand stand(at - Vec{0, slot * scale, 0}, scale, turn, 0);
+            const gfx::Point m = s.view(at);
+            gfx::push_light();
+            gfx::glow(m, 330 * up + 60, 300 * up + 60, alpha(0xffffa82eu, 0.55f));
+            for (int i = 0; i < 18; i++) {      /* rays, slowly round */
+                const float w = 2 * kPi * (float)i / 18 + (float)std::fmod(s.now * 0.22, 2.0 * kPi), l = (300 + 130 * drift(s.now * 0.8 + i, 77)) * up, wide = 0.055f;
+                const gfx::Point p[3] = {m, {m.x + l * std::cos(w - wide), m.y + l * std::sin(w - wide)}, {m.x + l * std::cos(w + wide), m.y + l * std::sin(w + wide)}};
+                gfx::shape(p, 3, m, alpha(0xffffd36au, 0.34f * up), alpha(0xffffb02eu, 0));
+            }
+            for (int i = 0; i < 46; i++) {      /* and what comes off it */
+                const double n = s.now * (0.35 + 0.25 * noise(91, i)) + noise(92, i);
+                const float t = (float)std::fmod(n, 1.0), w = 2 * kPi * noise(93, i + 64 * ((int)n & 1023)), v = (120 + 420 * noise(94, i)) * up;
+                gfx::glow({m.x + std::cos(w) * v * t, m.y + std::sin(w) * v * t * 0.8f + 170 * t * t * up}, 7, 7, alpha(i % 3 ? 0xffffd36au : 0xfffff6d8u, 0.95f * (1 - t) * up));
+            }
+            gfx::pop_light();
+            draw_cartridge(s.view, stand, s.now, 2.2f + 1.6f * up, 1, 0, true);
+        }
+        if (shown > 0) {
+            gfx::text(gfx::W / 2, 672, T("Gullkassetten"), {gfx::Bold, 66}, alpha(0xffffdc86u, shown), 1);
+            gfx::text(gfx::W / 2, 724, T("Den blir liggende i konsollen. De sjeldne kjenner den på lang vei."), {gfx::Medium, 29}, alpha(kText, 0.9f * shown), 1);
+        }
+        gfx::pop_plain();
     }
 
     /* The one that swims: open as it sinks, drawn together at each beat. */
@@ -330,7 +441,7 @@ private:
         std::snprintf(n, sizeof n, "HI %06d", std::max(m_best, m_game.score()) % 1000000);
         put(m_sign[1], n, from.x + w - 22, from.y + 20, 27, 2, 0.9f);
         const float since = (float)(s.now - m_since), over = m_game.out() ? (float)(s.now - m_out_at) : -1;
-        if (!m_game.out() && since < 1.5f && std::fmod(since, 0.5f) < 0.36f)
+        if (!m_game.out() && m_prize < 0 && (since < 1.5f || m_ready > 0) && std::fmod(since, 0.5f) < 0.36f)
             put(m_sign[2], T("KLAR!"), from.x + w * 0.56f, from.y + h * 0.42f, 46, 1, 1);
         if (over > 0.35f) {
             put(m_sign[2], "GAME OVER", from.x + w / 2, from.y + h * 0.36f, 54, 1, smoothstep((over - 0.35f) / 0.3f));
@@ -344,6 +455,9 @@ private:
     DriftGame m_game;
     Stage::Thrown m_light{{0, 33, -8}, 232, 130.5f, 0, {}};
     mutable Sign m_sign[4];
+    static constexpr float kOut = 1.9f, kBack = 9.4f;   /* what he won is out of the slot; and in it again */
+    float m_prize = -1, m_ready = 0;    /* seconds since he won it, below 0: not now; and until the game goes on */
+    bool m_clicked = false;
     float m_for = 0, m_side = 1, m_waits = 0, m_shake = 0, m_tasty = 0, m_score = 0;
     double m_since = 0, m_out_at = 0;
     int m_best = 0;

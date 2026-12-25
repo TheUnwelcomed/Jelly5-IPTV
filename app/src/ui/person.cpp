@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/person.h"
+#include "ui/theme.h"
 #include "app/i18n.h"
 #include "app/spawn.h"
 #include "app/i18n_cldr.h"
@@ -127,11 +128,13 @@ void Person::draw(double now, float dt)
 
     /* Page: slides just enough for the focused row - the lifted card, its
      * title and year - to sit fully on screen with a margin below. */
+    const theme::Block b = theme::block(kPosterW, kPosterH, kGap);        /* Jelly5-IPTV, JELLY5_ROOM_V1 */
+    const float row_h = kRowH - 0.6f * b.less;
     float row_top = kRowsTop;
     for (int r = 0; r < m_row && r < 2; r++)
         if (!rows[r]->empty())
-            row_top += kRowH;
-    const float row_bottom = row_top + 30 + kPosterH * 1.1f + 110;
+            row_top += row_h;
+    const float row_bottom = row_top + 30 + b.h * 1.1f + 110;
     m_page.to(rows[m_row]->empty() ? 0.f : std::max(0.f, row_bottom - (gfx::H - 40)));
     if (m_page.step(dt, 10.f))
         m_animating = true;
@@ -173,8 +176,8 @@ void Person::draw(double now, float dt)
             continue;
         gfx::text(kPad, y, titles[r], {gfx::Bold, 30}, 0xebffffffu);
         const int col = std::min(m_cols[r], (int)items.size() - 1);
-        const float max_scroll = std::max(0.f, items.size() * (kPosterW + kGap) - kGap - (gfx::W - 2 * kPad));
-        m_scroll[r].to(std::min(max_scroll, std::max(0.f, (col - 1) * (kPosterW + kGap))));
+        const float max_scroll = std::max(0.f, items.size() * (b.w + b.gap) - b.gap - (gfx::W - 2 * kPad));
+        m_scroll[r].to(std::min(max_scroll, std::max(0.f, (col - 1) * (b.w + b.gap))));
         if (m_scroll[r].step(dt, 12.f))
             m_animating = true;
         for (int pass = 0; pass < 2; pass++)
@@ -182,16 +185,16 @@ void Person::draw(double now, float dt)
                 const bool f = r == m_row && (int)i == col;
                 if ((pass == 0) == f)
                     continue;
-                const float x = kPad + i * (kPosterW + kGap) - m_scroll[r].value;
-                if (x > gfx::W + gfx::margin_x() || x + kPosterW < -40 - gfx::margin_x())
+                const float x = kPad + i * (b.w + b.gap) - m_scroll[r].value;
+                if (x > gfx::W + gfx::margin_x() || x + b.w < -40 - gfx::margin_x())
                     continue;
                 const float lift = m_lifts.step(items[i].id + std::to_string(r), f, dt, &m_animating);
-                draw_poster(m_client, items[i], {x, y + 30, kPosterW, kPosterH}, lift, 1.f);
+                draw_poster(m_client, items[i], {x, y + 30, b.w, b.h}, lift, 1.f);
                 if (lift > 0.01f && items[i].year)
-                    gfx::text(x - 11, y + 30 + kPosterH * 1.05f + 68, std::to_string(items[i].year), {gfx::Medium, 18},
+                    gfx::text(x - 11, y + 30 + b.h * 1.05f + 68 + theme::under_chosen(lift), std::to_string(items[i].year), {gfx::Medium, 18},
                               alpha(kText3, lift));
             }
-        y += kRowH;
+        y += row_h;
     }
     if (m_view.loaded && total == 0)
         gfx::text(kPad, kRowsTop + 40 - off, T("Ingen titler med ") + p.name + T(" i biblioteket."), {gfx::Medium, 26}, kText3);
