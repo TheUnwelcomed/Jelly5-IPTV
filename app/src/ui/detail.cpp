@@ -1169,10 +1169,17 @@ void Detail::draw(double now, float dt)
         gfx::vr_depth(-3.5f);
     const gfx::Rect full = vr ? gfx::Rect{-480, -270, 2880, 1620} : gfx::canvas();   /* (PS VR2: the room's art) */
     vr_room_glow(it.backdrop_blurhash, 1.f);
-    gfx::fill(full, kBg);
-    art::draw(full, m_client.image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, 1920), it.backdrop_blurhash,
-              1920, 1080, 0, 1.f, kBg);
-    if (vr) {   /* dimmed (more as the page scrolls), darker low down */
+    World::Title own = title_of(m_client, it);      /* Jelly5-IPTV, JELLY5_HALL_V1 */
+    own.words = m_page.value < 60;
+    const bool hall = vr && theme::on_big_screen(own);
+    if (!hall) {
+        gfx::fill(full, kBg);
+        art::draw(full, m_client.image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, 1920), it.backdrop_blurhash,
+                  1920, 1080, 0, 1.f, kBg);
+    }
+    if (hall) {
+        gfx::vr_depth(0.04f);
+    } else if (vr) {   /* dimmed (more as the page scrolls), darker low down */
         if (m_page.value > 1.f)   /* scrolled down: the art behind dims (one pass, darkened by the room too) */
             gfx::fill(full, alpha(kBg, std::min(0.3f, m_page.value / 1000.f)));
         gfx::vr_world();

@@ -28,6 +28,7 @@
 #include "nuvio_input.h"
 #include "nuvio_osd.h"
 #include "gfx/gfx.h"
+#include "ui/hall.h"
 #include "ui/player_ui.h"
 #include "nuvio_session.h"
 #include "nuvio_subs.h"
@@ -1989,6 +1990,11 @@ extern "C" void nuvio_player_run(const char *json)
                 vr_cinema_on = true;
                 if (jelly5_vr_active())
                     s_osd.loading_gone();
+            }
+            {   /* Jelly5-IPTV, JELLY5_HALL_V1: the cinema he sits in, and whoever is there with him */
+                static double was = 0;
+                ui::hall::frame((float)std::min(0.1, std::max(0.0, now - was)), vr_cinema_on, !vr_cinema, 0, s.st.paused);
+                was = now;
             }
             jelly5_vr_shot_label(vr_cinema && !vr_cinema_on ? "player_opening" : "player");
             jelly5_vr_begin_frame();

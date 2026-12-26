@@ -19,6 +19,7 @@
 #include "gfx/gfx.h"
 #include "nuvio_subs.h"
 #include "ui/screen.h"
+#include "ui/hall.h"
 #include "ui/livetv.h"
 #include "ui/small_console.h"
 #include "ui/theme.h"
@@ -128,7 +129,7 @@ void PlayerUi::begin(const NuvioRequest *req, double now, bool reopen)
     a_loading.snap(m_music ? 0.f : 1.f);
     if (m_music)
         a_controls.snap(1.f);
-    if (req && !m_music && !reopen && !jelly5_vr_active()) {   /* Jelly5-IPTV, JELLY5_WAITING_V1: on from where the menus were with it */
+    if (req && !m_music && !reopen && (!jelly5_vr_active() || hall::on())) {   /* Jelly5-IPTV, JELLY5_WAITING_V1: on from where the menus were with it */
         if (m_live) {
             waiting::begin(waiting::channel(req->id, req->title));
         } else {
@@ -1430,7 +1431,7 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
 
 void PlayerUi::draw_loading(const NuvioStatus &st)
 {
-    if (waiting::on() && !jelly5_vr_active()) {   /* Jelly5-IPTV, JELLY5_WAITING_V1 */
+    if (waiting::on() && (!jelly5_vr_active() || hall::on())) {   /* Jelly5-IPTV, JELLY5_WAITING_V1 */
         const bool come = st.started || !st.error.empty();
         waiting::draw(come);
         if (come)
@@ -2355,7 +2356,7 @@ void PlayerUi::draw(const NuvioStatus &st)
         gfx::pop_opacity();
     }
 
-    if (a_spinner.value > 0.01f && !jelly5_vr_active()) {   /* Jelly5-IPTV, JELLY5_WAITING_V1 */
+    if (a_spinner.value > 0.01f && (!jelly5_vr_active() || hall::on())) {   /* Jelly5-IPTV, JELLY5_WAITING_V1 */
         waiting::draw_pause(st.now, dt, a_spinner.value);
     } else if (a_spinner.value > 0.01f) {   /* twelve dots chasing round */
         gfx::push_opacity(a_spinner.value);
@@ -2582,7 +2583,10 @@ namespace ui {
 
 /* PS VR2: how the film is shown in the headset, as its name and Jellyfin
  * suggested it, changed here: a screen or a 180 / 360 sphere, one picture or
- * two eyes side by side / over and under, and the eyes swapped. */
+ * two eyes side by side / over and under, and the eyes swapped.
+ * (Jelly5-IPTV, JELLY5_HALL_V1: and where one sits; the cinema of Atlantis has a screen of its own, so
+ * how large it is and whether it is curved is asked only in the dim room.) */
+static int vr_format_rows() { return settings::get().local.vr_room == 1 ? 5 : 7; }
 bool PlayerUi::vr_format_input(uint32_t p)
 {
     if (!m_vrfmt) {
@@ -2600,7 +2604,7 @@ bool PlayerUi::vr_format_input(uint32_t p)
     }
     int proj = 0, stereo = 0, swap = 0;
     evo_agc_vr_get_format(&proj, &stereo, &swap);
-    constexpr int rows = 6;
+    const int rows = vr_format_rows();
     if (p & NUVIO_BTN_UP)
         m_vr_row = (m_vr_row + rows - 1) % rows;
     else if (p & NUVIO_BTN_DOWN)
@@ -2619,9 +2623,11 @@ bool PlayerUi::vr_format_input(uint32_t p)
             settings::Local l = settings::get().local;
             static const float k_film_deg[4] = {48.f, 64.f, 80.f, 96.f};
             if (m_vr_row == 3) {
+                l.vr_room = l.vr_room == 1 ? 0 : 1;
+            } else if (m_vr_row == 4) {
                 l.vr_ambilight = !l.vr_ambilight;
                 evo_agc_vr_set_ambilight(l.vr_ambilight ? 1 : 0);
-            } else if (m_vr_row == 4) {
+            } else if (m_vr_row == 5) {
                 l.vr_film_size = (l.vr_film_size + (step == 1 ? 1 : 3)) % 4;
                 evo_agc_vr_set_film_size(k_film_deg[l.vr_film_size]);
             } else {
@@ -2646,15 +2652,16 @@ void PlayerUi::draw_vr_format()
     evo_agc_vr_get_format(&proj, &stereo, &swap);
     const settings::Local &l = settings::get().local;
     static const char *const k_sizes[4] = {"Liten", "Middels", "Stor", "Kino"};
-    constexpr int rows = 6;
-    const std::string labels[rows] = {T("Visning"), T("3D"), T("Bytt øyne"), T("Ambilight"), T("Skjermstørrelse"), T("Buet skjerm")};
-    const std::string values[rows] = {proj == 180 ? std::string("180\xC2\xB0") : proj == 360 ? std::string("360\xC2\xB0") : std::string(T("Lerret")),
+    const int rows = vr_format_rows();
+    const std::string labels[7] = {T("Visning"), T("3D"), T("Bytt øyne"), T("Kinosal"), T("Ambilight"), T("Skjermstørrelse"), T("Buet skjerm")};
+    const std::string values[7] = {proj == 180 ? std::string("180\xC2\xB0") : proj == 360 ? std::string("360\xC2\xB0") : std::string(T("Lerret")),
                                       stereo == 1 ? T("Side ved side") : stereo == 2 ? T("Over og under") : T("Av"),
                                       swap ? T("På") : T("Av"),
+                                      l.vr_room == 1 ? "Atlantis" : T("Mørkt rom"),
                                       l.vr_ambilight ? T("På") : T("Av"),
                                       T(k_sizes[l.vr_film_size & 3]),
                                       l.vr_curved ? T("På") : T("Av")};
-    const float w = 700, rh = 76, h = 150 + rows * rh;
+    const float w = 700, rh = 76, h = 150 + (float)rows * rh;
     const gfx::Rect pr{(W - w) / 2, (H - h) / 2 + (1.f - a) * 30, w, h};
     gfx::push_opacity(a);
     glass_panel(pr, 30, 1.f);

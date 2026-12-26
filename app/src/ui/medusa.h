@@ -17,6 +17,7 @@
 #include "gfx/gfx.h"
 #include "ui/jelly_draw.h"
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 
@@ -113,7 +114,24 @@ public:
 
     /* It is there, just so, and has been: everything hangs still. */
     void put(gfx::Point there, float deep, uint32_t seed);
-    float s() const { return size * (0.55f + 0.9f * z); }       /* how wide it is as it is seen now */
+    float s() const { return size * (s_round ? kNear * std::exp(kNearer * z) : 0.55f + 0.9f * z); }     /* how wide it is as it is seen now */
+
+    /* JELLY5_HALL_V1: they are all round the viewer, not before him (ui/company.h): where one is are angles
+     * then, kDegree pixels to a degree to his right and down from straight ahead; and z says how many
+     * metres away, so that each keeps its true size wherever it goes. */
+    static constexpr float kDegree = 40.f / 3, kNear = 0.625f, kNearer = 1.94f, kMetres = 5.0f, kLeast = -0.30f;
+    static bool s_round;
+    static float metres(float z) { return kMetres / (kNear * std::exp(kNearer * z)); }
+    static float as_near(float metres) { return std::log(kMetres / (kNear * std::max(0.05f, metres))) / kNearer; }
+    /* How it is seen: from the front and a little above; or, with `on`, by an eye that is there from its
+     * middle (in its own pixels: to its right, up, towards the viewer), on a picture through its middle that
+     * goes that way to the right and up, and looks to `to`. */
+    struct Eye {
+        bool on = false;
+        Vec from, right{1, 0, 0}, up{0, 1, 0}, to{0, 0.342f, 0.940f};
+    };
+    static Eye s_eye;
+    float real() const { return s_round ? 0.91f * size : s(); }                 /* and how large it is, wherever it is */
     /* Towards there, at that pace (in bells a second); hurry: how sharply it turns; held: it holds on
      * to something, and hangs there. */
     void swim(gfx::Point there, float deep, float pace, float hurry, bool held, gfx::Point current, double now, float dt);

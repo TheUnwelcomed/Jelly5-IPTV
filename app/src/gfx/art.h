@@ -65,6 +65,10 @@ void stats(size_t *bytes, size_t *images, size_t *placeholders);
 /* Once per frame: uploads arrived images, evicts over budget. */
 void tick();
 
+/* Jelly5-IPTV, JELLY5_HALL_V1: so much of the pictures' memory is somebody else's: the cache makes do with
+ * what is left of its share. */
+void hold(size_t bytes);
+
 /* Drops everything (the player frees ui_image's cache between playbacks). */
 void reset();
 

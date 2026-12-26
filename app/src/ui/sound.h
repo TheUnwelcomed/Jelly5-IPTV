@@ -53,6 +53,10 @@ void play(Effect e, float x = 0.5f, float pitch = 0, float loud = 1);
  * cinema, and stays there until tick() is called again; the port may go as soon as it is down. */
 void ebb();
 
+/* JELLY5_HALL_V1: PS VR2: those who live there are all round him, and he looks that way (degrees to his
+ * right): each is heard from where it is. */
+void around(bool is, float ahead = 0);
+
 /* The focus is there now, on the screen's 1920 by 1080: said by whatever draws it, as often as it likes. */
 void focus_at(float x, float y);
 /* These buttons were pressed in a menu; and once a frame, when all of it is drawn: Move is heard where the

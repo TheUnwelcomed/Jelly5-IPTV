@@ -737,6 +737,8 @@ const Brood *brood()
 
 Brood *crowd() { return const_cast<Brood *>(brood()); }        /* (it is the place's own, and that is ours) */
 
+static bool s_elsewhere = false;        /* JELLY5_HALL_V1 */
+
 /* What the places are told of it, once a frame. */
 static void lives(World::See &see, double now, float dt)
 {
@@ -767,9 +769,9 @@ static void lives(World::See &see, double now, float dt)
     }
     if (!has_world())
         s.food.clear();
-    else if (s.choice.life > 0)
+    else if (s.choice.life > 0 && !s_elsewhere)
         friends::tick(dt, (int64_t)std::time(nullptr), see.season, see.lured);
-    if (s.notice.kind < 0 && has_world()) {
+    if (s.notice.kind < 0 && has_world() && !s_elsewhere) {
         s.notice.kind = friends::news();
         s.notice.since = now;
         if (s.notice.kind >= 0) {
@@ -995,9 +997,12 @@ bool tick(double now, float dt, int minute, int month, int day)
     see.night = s.night;
     lives(see, now, dt);
     for (const auto &p : s.place)
-        if (p)
+        if (p && !s_elsewhere)
             p->live(see);
-    gfx::set_tones(tone_of(s.from), tone_of(s.to), share());
+    if (s_elsewhere)
+        gfx::set_tones(tone_of(Premiere), tone_of(Premiere), 1);
+    else
+        gfx::set_tones(tone_of(s.from), tone_of(s.to), share());
     return moving || has_world();
 }
 
@@ -1038,7 +1043,7 @@ void quiet(const gfx::Rect &r) { s.hush = r; }
 
 void veil(const gfx::Rect &r, float much, float soft)
 {
-    const float part = gfx::vr_scene() ? 0.f : 1 - part_of(Glass);
+    const float part = gfx::vr_scene() ? s_elsewhere ? 1.f : 0.f : 1 - part_of(Glass);
     if (part * much <= 0.01f)
         return;
     const float x[6] = {r.x - soft, r.x - soft / 2, r.x, r.x + r.w, r.x + r.w + soft / 2, r.x + r.w + soft}, y[6] = {r.y - soft, r.y - soft / 2, r.y, r.y + r.h, r.y + r.h + soft / 2, r.y + r.h + soft};
@@ -1084,15 +1089,29 @@ void eye_colour(uint32_t rgb)
     s.poster = {up(c.r), up(c.g), up(c.b)};
 }
 
-bool wants_title() { return !gfx::vr_scene() && part_of(Premiere) > 0; }
+bool wants_title() { return s_elsewhere || (!gfx::vr_scene() && part_of(Premiere) > 0); }
+void elsewhere(bool is) { s_elsewhere = is; }
+const World::See &seen() { return s.see; }
 
 void eye_title(const World::Title &t)
 {
     s.titled = true;
-    if (t == s.title && s.see.now - s.title_seen < 5)
+    if (t == s.title && s.see.now - s.title_seen < 5) {
+        s.title.words = t.words;
         return;
+    }
     s.title = t;
     s.title_since = s.see.now;
+}
+
+bool on_big_screen(const World::Title &t)
+{
+    if (!s_elsewhere || !gfx::vr_scene())
+        return false;
+    if (!t.picture().empty())
+        eye_title(t);
+    gfx::vr_world();
+    return true;
 }
 
 const Tides &tides() { return s.weather.is(); }

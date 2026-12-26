@@ -63,6 +63,7 @@ bool s_scene_additive = false;  /* far wall layers added to each other (their we
 struct RoomArt { const Texture *t; Rect where; float a; };
 RoomArt s_room_art[4];          /* the room's art, blurred, for its glass: its layers, in order */
 int s_room_arts = 0;
+uint32_t s_pane = 0;   /* Jelly5-IPTV, JELLY5_HALL_V1 */
 float s_scene_in = 1.f;         /* a new screen settling into the room: 0 just come .. 1 in place */
 bool s_scene_shadow = false;    /* a shadow: it stays where it falls when its card lifts */
 int s_pw = 1920, s_ph = 1080;
@@ -755,6 +756,7 @@ void vr_room_art(const Texture *blurred, const Rect &where, float opacity)
     if (blurred && s_room_arts < 4 && opacity > 0.f && where.w > 0 && where.h > 0)
         s_room_art[s_room_arts++] = {blurred, where, opacity};
 }
+void vr_pane(uint32_t tint) { s_pane = tint; }
 Rect canvas() { return {-margin_x(), -margin_y(), W + 2 * margin_x(), H + 2 * margin_y()}; }
 
 void begin_frame()
@@ -819,6 +821,12 @@ Texture *texture_from_pixels(const uint32_t *rgba, int w, int h, int stride_px)
 Texture *texture_from_image(const ui_image *img)
 {
     return img ? texture_from_pixels(img->px, img->w, img->h, img->w) : nullptr;
+}
+
+bool texture_sharp(const Texture *t, uint32_t tsharp[8])
+{
+    t = t ? t : s_white;
+    return t && build_tsharp(t, tsharp);
 }
 
 void texture_release(Texture *t)
@@ -923,8 +931,19 @@ void pop_place()
     s_places.pop_back();
 }
 
+static Drawing *s_into = nullptr;   /* Jelly5-IPTV, JELLY5_HALL_V1 */
+void draw_into(Drawing *d) { s_into = d; }
+
 void fill(const Rect &r, uint32_t color, float radius)
 {
+    if (s_into) {
+        constexpr int n = 10;
+        Point p[n];
+        for (int i = 0; i < n; i++)
+            p[i] = {r.x + r.w * (0.5f + 0.5f * std::cos(0.628319f * (float)i)), r.y + r.h * (0.5f + 0.5f * std::sin(0.628319f * (float)i))};
+        s_into->shape(p, n, {r.x + r.w / 2, r.y + r.h / 2}, color, color);
+        return;
+    }
     radius = in_theme(r, radius);
     const uint32_t c = premul(color);
     quad(r, s_white, 0, 0, 1, 1, c, c, c, c, radius);
@@ -963,12 +982,16 @@ static float edge_width() { return s_scene ? 2.f : 1.1f / s_scale; }
 
 void stroke(const Point *p, int n, float width, uint32_t from, uint32_t to, bool closed, bool soft)
 {
+    if (s_into)
+        return s_into->stroke(p, n, width, from, to, closed, soft);
     mesh_stroke(s_mesh, p, n, closed, soft ? width / 2 : width, soft ? width / 2 : edge_width(), premul(from), premul(to));
     draw_vector();
 }
 
 void line(const Inked *p, int n, bool closed, bool soft)
 {
+    if (s_into)
+        return s_into->line(p, n, closed, soft);
     Inked q[kMeshPoints];
     n = std::min(n, kMeshPoints);
     for (int i = 0; i < n; i++)
@@ -979,18 +1002,24 @@ void line(const Inked *p, int n, bool closed, bool soft)
 
 void shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom)
 {
+    if (s_into)
+        return s_into->shape(p, n, centre, top, bottom);
     mesh_shape(s_mesh, p, n, centre, edge_width(), premul(top), premul(bottom));
     draw_vector();
 }
 
 void glow(Point centre, float rx, float ry, uint32_t color)
 {
+    if (s_into)
+        return s_into->glow(centre, rx, ry, color);
     mesh_glow(s_mesh, centre, rx, ry, premul(color));
     draw_vector();
 }
 
 void surface(const Tinted *p, int n, const uint16_t *triangles, int ni)
 {
+    if (s_into)
+        return s_into->surface(p, n, triangles, ni);
     static Vertex v[2048];
     if (n > 2048)
         return;
@@ -1042,19 +1071,25 @@ void Drawing::take()
         t[i] = (uint16_t)(first + s_mesh.i[i]);
 }
 
+void Drawing::stroke(const Point *p, int n, float width, uint32_t from, uint32_t to, bool closed, bool soft)
+{
+    mesh_stroke(s_mesh, p, n, closed, soft ? width / 2 : width, soft ? width / 2 : 1.1f / m_scale, plain_premul(from), plain_premul(to));
+    take();
+}
+
 void Drawing::line(const Inked *p, int n, bool closed, bool soft)
 {
     Inked q[kMeshPoints];
     n = std::min(n, kMeshPoints);
     for (int i = 0; i < n; i++)
         q[i] = {p[i].x, p[i].y, p[i].width, plain_premul(p[i].color)};
-    mesh_line(s_mesh, q, n, closed, soft, 1.1f / s_scale);
+    mesh_line(s_mesh, q, n, closed, soft, 1.1f / m_scale);
     take();
 }
 
 void Drawing::shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom)
 {
-    mesh_shape(s_mesh, p, n, centre, 1.1f / s_scale, plain_premul(top), plain_premul(bottom));
+    mesh_shape(s_mesh, p, n, centre, 1.1f / m_scale, plain_premul(top), plain_premul(bottom));
     take();
 }
 
@@ -1064,7 +1099,7 @@ void Drawing::below(const Point *p, int n, float foot, uint32_t top, uint32_t bo
     if (n < 2 || first + 3 * (size_t)n > 65535)
         return;
     const uint32_t a = plain_premul(top), b = plain_premul(bottom);
-    const float soft = 1.1f / s_scale;
+    const float soft = 1.1f / m_scale;
     for (int i = 0; i < n; i++) {
         m_v.push_back({p[i].x, p[i].y - soft, 0});
         m_v.push_back({p[i].x, p[i].y, a});
@@ -1428,6 +1463,8 @@ int backdrop_blur(const Rect &r, float radius, float sigma, float opacity, float
         /* PS VR2 room: the pane is glass with the room behind it (a tint, a sheen
          * from above, a lit rim), the same for every caller; so in the player, where
          * the film is drawn apart and the pane is over it in the headset */
+        if (s_pane && lift <= 0)
+            fill(r, scale_color(s_pane, shown), radius);
         for (int i = 0; s_scene && i < s_room_arts; i++) {
             /* frosted: the room's art straight behind the pane (the same canvas
              * place: everything in the room lies on rays from the head), blurred;

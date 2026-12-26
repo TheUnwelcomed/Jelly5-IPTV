@@ -48,6 +48,8 @@ void end_overlay();
 /* Textures. Release is deferred until the GPU is done with the frames in flight. */
 Texture *texture_from_pixels(const uint32_t *rgba, int w, int h, int stride_px);
 Texture *texture_from_image(const ui_image *img);
+/* Jelly5-IPTV: how the GPU is told of it, for who draws by himself (ui/hall.cpp); null: plain white. */
+bool texture_sharp(const Texture *t, uint32_t tsharp[8]);
 void texture_release(Texture *t);
 int texture_width(const Texture *t);
 /* Text kept as textures (for the periodic health line). */
@@ -149,9 +151,12 @@ void picture(const Texture *t, const Placed *p, int n, const uint16_t *triangles
 class Drawing {
 public:
     void clear();
+    /* For who takes the mesh as it is (ui/company.cpp): so many real pixels there will be to one of its own. */
+    void clear(float scale) { clear(), m_scale = scale; }
     bool empty() const { return m_i.empty(); }
     /* false: it was made for another panel's pixels; make it anew. */
     bool good() const;
+    void stroke(const Point *p, int n, float width, uint32_t from, uint32_t to, bool closed = false, bool soft = false);
     void line(const Inked *p, int n, bool closed = false, bool soft = false);
     void shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom);
     /* All that is below a line of points, from the left to the right, down to `foot`. */
@@ -164,6 +169,8 @@ public:
         float x, y;
         uint32_t rgba;                         /* premultiplied */
     };
+    const std::vector<Vertex> &dots() const { return m_v; }
+    const std::vector<uint16_t> &corners() const { return m_i; }
 
 private:
     std::vector<Vertex> m_v;
@@ -171,6 +178,9 @@ private:
     float m_scale = 0;
     void take();
 };
+/* Strokes, lines, shapes, light, surfaces and small round spots go in there from now on, and not on the
+ * screen; nullptr: on the screen again. */
+void draw_into(Drawing *d);
 /* What is drawn between the two is light: it is added to what is there, and hides nothing of it. */
 void push_light();
 void pop_light();
@@ -207,6 +217,9 @@ float vr_depth_now();   /* the depth vr_depth set */
 /* The room's art (blurred) and where it lies on the canvas: glass in the room
  * shows it, frosted, through its panes. Cleared as each frame's room begins. */
 void vr_room_art(const Texture *blurred, const Rect &where, float opacity);
+/* Jelly5-IPTV, JELLY5_HALL_V1: what the panes there are smoked with, over whatever is bright behind them
+ * (0: nothing, as in a room that is dark itself). */
+void vr_pane(uint32_t tint);
 /* A new screen in the room: its things glide forward into place (~0.4 s). */
 void vr_scene_enter();
 /* The far wall's layers added together (each drawn with its share of the

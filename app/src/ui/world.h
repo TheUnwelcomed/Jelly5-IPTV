@@ -38,6 +38,7 @@ public:
     struct Title {
         std::string wide, wide_hash;        /* one that lies, as a screen does */
         std::string poster, poster_hash;
+        bool words = false;                /* and what is said about it stands before that, on the left and low down */
         const std::string &picture() const { return wide.empty() ? poster : wide; }
         bool operator==(const Title &o) const { return wide == o.wide && poster == o.poster; }
     };

@@ -31,11 +31,17 @@ struct Sea {
     struct Spot {
         gfx::Point at;
         float wide = 0;                 /* how much room there is */
+        float z = -1;                   /* how near it is; -1: as near as they are when they do that */
     };
     gfx::Rect room{40, 60, 1840, 900};
+    float floor = gfx::H, floor_z = 0.55f;      /* its bottom */
+    gfx::Rect view{0, 0, gfx::W, gfx::H};       /* what the viewer has before him */
+    float passes = 0.50f, passes_z = -1;        /* where the great ones go by: so far down the room, and how near */
+    void (*keep)(Medusa &o, bool held, float dt) = nullptr;     /* where one cannot be, whatever it wants: it is put right */
     std::vector<Spot> seats;            /* where one can sit */
     std::vector<Spot> sights;           /* what there is to see */
     std::vector<gfx::Point> food;       /* what there is to eat: whoever has it takes it out of here */
+    float food_z = 0.5f;                /* and how near it is */
     std::vector<gfx::Rect> cards;       /* what the page has before them: posters */
     gfx::Rect quiet{0, 0, 0, 0};        /* there is something to read there: they keep off it */
     gfx::Rect chosen{0, 0, 0, 0};       /* what the viewer is on, if anything, */
@@ -71,7 +77,11 @@ public:
     /* So many of them; lively: 0 sleepy .. 1 playful. ours: those that live here (ui/friends.h), and
      * who comes by; else some that nobody knows. They come and go by themselves. */
     void set(int many, float lively, bool ours = false);
+    /* Of those that nobody knows: how many are of the kinds that one does not see every day (0..1). */
+    void mixed(float much) { m_mixed = much; }
     void live(const Sea &sea, double now, float dt);
+    /* The viewer looks at that one, and has for a while: it knows. */
+    void look_at(uint32_t own, double now);
     /* Something rushed by there: so much, as far as that. The water goes along with it. */
     void rush(gfx::Point at, gfx::Point way, float reach, float much);
     /* Which of the food was eaten in the last live(), the highest first. */
@@ -149,6 +159,8 @@ public:
         float between(float a, float b) { return a + (b - a) * chance(); }
     };
     const std::vector<One> &all() const { return m_all; }
+    /* What that one looks like there: in the light of the place, but so much of it its own. */
+    static Coat coat_of(const One &o, const Ink *inks, int n, float natural);
     const One *find(uint32_t who) const;
 
 private:
@@ -170,9 +182,11 @@ private:
 
     std::vector<One> m_all;
     std::vector<int> m_eaten;
+    bool m_fed = false;                 /* there is something to eat */
     int m_many = 0;
     float m_lively = 0.5f;
     bool m_ours = false;
+    float m_mixed = 0;
     uint32_t m_next = 1;
     double m_born_at = 0;
     bool m_started = false;

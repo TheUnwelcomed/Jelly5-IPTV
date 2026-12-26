@@ -142,6 +142,7 @@ const char *label_of(int row)
                                          T("Bilder på Hjem"),
                                          T("Bildefrekvens"),
                                          T("Bytt til PS VR2 automatisk"),
+                                         T("Kinosal i PS VR2"),
                                          T("Ambilight i PS VR2"),
                                          T("Skarphet i PS VR2"),
                                          T("Se etter oppdateringer"),
@@ -286,6 +287,7 @@ std::string SettingsScreen::value(Row r) const
         return !s.local.hdmi_bitstream ? T("Av") : s.local.night_mode ? T("Av med nattmodus") : T("På");
     case ThemeMusic: return s.local.theme_music ? T("På") : T("Av");
     case VrAuto: return s.local.vr_auto ? T("På") : T("Av");
+    case VrRoom: return s.local.vr_room == 1 ? "Atlantis" : T("Mørkt rom");      /* Jelly5-IPTV, JELLY5_HALL_V1 */
     case VrAmbilight: return s.local.vr_ambilight ? T("På") : T("Av");
     case VrSoftness: return s.local.vr_softness == 0 ? T("Skarp") : s.local.vr_softness == 2 ? T("Rolig") : T("Balansert");
     case Updates: return s.local.check_updates ? T("På") : T("Av");
@@ -492,6 +494,10 @@ void SettingsScreen::change(Row r, int dir)
         break;
     case VrAuto:
         s.local.vr_auto = !s.local.vr_auto;
+        settings::set_local(s.local);
+        break;
+    case VrRoom:
+        s.local.vr_room = cycle(s.local.vr_room, 2);
         settings::set_local(s.local);
         break;
     case VrSoftness:   /* Skarp, Balansert, Rolig */

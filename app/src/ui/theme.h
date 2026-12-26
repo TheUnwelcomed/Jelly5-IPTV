@@ -101,7 +101,15 @@ void eye_on(const gfx::Rect &r);
 void eye_colour(uint32_t rgb);
 /* JELLY5_CINEMA_V1: the title he is on, for a place that has a screen; whether there is one. */
 bool wants_title();
+/* JELLY5_HALL_V1: PS VR2: those who live here are in the cinema with him (ui/company.h): nobody is here,
+ * the pages have that theme's colours, and it wants to know what he is on. Before tick(). */
+void elsewhere(bool is);
+/* What the places are told, as it was last. */
+const World::See &seen();
 void eye_title(const World::Title &t);
+/* A page's own picture. In the headset's cinema (ui/hall.h) it goes on the big screen, and the page needs no
+ * ground: true. Anywhere else: false, and nothing is done. */
+bool on_big_screen(const World::Title &t);
 /* Everything is drawn: what is between that and the viewer. */
 void over_all();
 

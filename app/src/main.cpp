@@ -62,6 +62,8 @@
 #include "evo_agc_runtime.h"
 #include "evo_boot_log.h"
 #include "jelly5_vr.h"
+#include "ui/company.h"
+#include "ui/hall.h"
 #include "evo_boot_trace.h"
 #include "evo_direct_mem.h"
 #include "evo_hw.h"
@@ -1565,7 +1567,8 @@ ui::Screensaver s_saver;                /* in PS VR2; on the TV: */
 ui::Adrift s_adrift;
 bool s_leaves = false;                  /* it is about to: the next frame notes where its pictures are */
 double s_last_input = 0;                /* when the last button was pressed */
-bool left_alone() { return s_saver.on() || s_adrift.on() || s_leaves; }
+bool s_sits = false;                    /* Jelly5-IPTV, JELLY5_HALL_V1: PS VR2: nor in the headset: the page has gone, and he sits among them */
+bool left_alone() { return s_saver.on() || s_adrift.on() || s_leaves || s_sits; }
 /* Jelly5-IPTV, JELLY5_FRIENDS_V1: he has put the page aside (R3) and looks at them. */
 bool s_watching = false;
 double s_watch_since = 0;
@@ -2118,6 +2121,10 @@ void resolve_play(const remote::Command &rc, bool remote)
 /* Jelly5-IPTV, JELLY5_FRIENDS_V1: something to eat, where his finger is. */
 void feed_friends()
 {
+    if (ui::hall::on()) {               /* JELLY5_HALL_V1: before him, for whoever is about */
+        ui::company::feed();
+        return;
+    }
     float x = 0.5f, y = 0.4f;
     if (!nuvio_input_finger(&x, &y))
         x = 0.5f, y = 0.4f;
@@ -2129,13 +2136,14 @@ void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool
 {
     /* Jelly5-IPTV, JELLY5_FRIENDS_V1: only they are here; he feeds them, or comes back */
     if (s_watching) {
-        if (p & NUVIO_BTN_TOUCHPAD)
+        if (p & (NUVIO_BTN_TOUCHPAD | (ui::hall::on() ? NUVIO_BTN_CROSS : 0u)))      /* (the headset's own controllers have no touchpad) */
             feed_friends();
         else if (p & ~(uint32_t)(NUVIO_BTN_LEFT | NUVIO_BTN_RIGHT | NUVIO_BTN_UP | NUVIO_BTN_DOWN))
             s_watching = false;
         return;
     }
-    if ((p & NUVIO_BTN_R3) && ui::theme::has_world() && !screen_for(s_tab)->modal()) {
+    /* (JELLY5_HALL_V1: in the headset R3 turns the room, so there it is L3) */
+    if ((ui::hall::on() ? p & NUVIO_BTN_L3 : (p & NUVIO_BTN_R3) && ui::theme::has_world()) && !screen_for(s_tab)->modal()) {
         s_watching = true;
         s_watch_since = now_s();
         return;
@@ -2439,7 +2447,9 @@ void draw_launch(double t, float a, const std::string &title, const std::string 
     const double age = t - first;
     gfx::push_opacity(a);
     const bool theme = ui::theme::has_world();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
-    if (theme)
+    if (ui::hall::on())
+        ;                                        /* JELLY5_HALL_V1: (it is a place already) */
+    else if (theme)
         ui::theme::page(0);
     else if (const gfx::Texture *bg = ui::launch_backdrop())
         gfx::image({0, 0, gfx::W, gfx::H}, bg, 1.f, 0, true);
@@ -2495,13 +2505,17 @@ bool tick_theme(double t, float dt)
     const bool finger = nuvio_input_finger(&fx, &fy) != 0 && !left_alone();
     ui::theme::finger({fx * gfx::W, fy * gfx::H}, finger);
     ui::theme::all_clear(s_watching || (s_adrift.on() && !s_adrift.over_screen(t)));       /* (left alone, no page is there either) */
+    ui::theme::elsewhere(ui::hall::on());
     keep_friends(false);
     const bool alive = ui::theme::tick(t, dt, at.tm_hour * 60 + at.tm_min, at.tm_mon + 1, at.tm_mday);
     {   /* Jelly5-IPTV, JELLY5_SOUND_V1: what they play; softer in the small hours */
         const float hour = (float)at.tm_hour + (float)at.tm_min / 60, night = hour < 6 ? 1.f : hour > 22 ? (hour - 22) / 2 : 0.f;
         const float alone = (float)std::max(0.0, std::min(1.0, (now_s() - s_last_input - 45 * 60) / (10 * 60)));      /* and nobody there for an hour: silent */
         const float late = night + (2 - night) * alone;
-        ui::sound::tick(jelly5_vr_active() ? (int)ui::theme::Glass : ui::theme::kind(), ui::theme::brood(), ui::adrift::listens_to, ui::theme::tides(), late, t, dt);
+        const bool hall = ui::hall::on();       /* JELLY5_HALL_V1: in the headset only there */
+        ui::sound::around(hall, ui::company::looks_to());
+        ui::sound::tick(hall ? (int)ui::theme::Premiere : jelly5_vr_active() ? (int)ui::theme::Glass : ui::theme::kind(), hall ? ui::company::brood() : ui::theme::brood(),
+                        ui::adrift::listens_to, ui::theme::tides(), late, t, dt);
     }
     static double last = -10;
     static uint32_t was = 0;
@@ -2632,8 +2646,11 @@ bool draw_frame(double t, float dt)
     if (more_latest)
         load_more_latest(s_session, latest_library, latest_type, latest_start);
     art::tick();
+    ui::hall::frame(dt, false, phase != Phase::Connecting && phase != Phase::Loading && !s_watching, s_sits ? 1.f : 0.f);     /* Jelly5-IPTV, JELLY5_HALL_V1 */
     const bool alive = tick_theme(t, dt);
     gfx::begin_frame();
+    if (ui::hall::on())
+        ui::hall::show(t, dt);
     /* PS VR2: the menus are a room, not a picture on a screen: everything
      * this frame draws goes into it as objects (the canvas stays clear). */
     {   /* PS VR2: a new screen (a page opened or closed, another tab) glides into the room */
@@ -2693,8 +2710,8 @@ bool draw_frame(double t, float dt)
         break;
     case Phase::Home:
         /* Jelly5-IPTV, JELLY5_FRIENDS_V1: the page goes, and what is behind it stays. */
-        if (s_watching && (!ui::theme::has_world() || vr_room))
-            s_watching = false;
+        if (s_watching && !(vr_room ? ui::hall::on() : ui::theme::has_world()))
+            s_watching = s_sits = false;
         s_watch.to(s_watching ? 1.f : 0.f);
         if (s_watch.step(dt, 7.f))
             animating = true;
@@ -2702,9 +2719,9 @@ bool draw_frame(double t, float dt)
             ui::theme::ground_first();
         if (s_watch.value > 0.995f) {
             animating = false;
-            const float hint = 1 - ui::smoothstep((float)((now_s() - s_watch_since - 4.5) / 1.2));
+            const float hint = s_sits ? 0 : 1 - ui::smoothstep((float)((now_s() - s_watch_since - 4.5) / 1.2));
             if (hint > 0) {
-                ui::draw_pad_hints(gfx::W / 2, 1022, {{ui::PadButton::Touchpad, T("Gi dem noe å spise")}, {ui::PadButton::Circle, T("Tilbake")}}, 1, 30, hint);
+                ui::draw_pad_hints(gfx::W / 2, 1022, {{ui::hall::on() ? ui::PadButton::Cross : ui::PadButton::Touchpad, T("Gi dem noe å spise")}, {ui::PadButton::Circle, T("Tilbake")}}, 1, 30, hint);
                 animating = true;
             }
             break;
@@ -3034,7 +3051,7 @@ void play(jf::Item item, bool from_start, bool shuffle = false, const std::vecto
         start_film();
         return;
     }
-    if (item.type != "Audio" && !jelly5_vr_active()) {   /* Jelly5-IPTV, JELLY5_WAITING_V1: as the player carries it on */
+    if (item.type != "Audio" && (!jelly5_vr_active() || ui::hall::on())) {   /* Jelly5-IPTV, JELLY5_WAITING_V1: as the player carries it on */
         ui::waiting::What w;
         w.id = item.id, w.picture = backdrop, w.hash = item.backdrop_blurhash;
         w.logo = item.logo_tag.empty() ? std::string() : s_client->image_url(item.logo_owner, "Logo", item.logo_tag, 800);
@@ -3327,6 +3344,10 @@ int main()
                 s_saver.stop();
                 in.pressed = 0;
                 animating = true;
+            } else if (s_sits) {            /* JELLY5_HALL_V1: he is back, and so is the page */
+                s_sits = s_watching = false;
+                in.pressed = 0;
+                animating = true;
             } else if (s_adrift.on()) {
                 const ui::Adrift::Title *offer = in.pressed & NUVIO_BTN_CROSS ? s_adrift.offers() : nullptr;
                 const auto taken = std::find_if(s_adrift_items.begin(), s_adrift_items.end(), [&](const jf::Item &it) { return offer && it.id == offer->id; });
@@ -3348,7 +3369,9 @@ int main()
             s_asked = ui::theme::take_alone();
             if ((after > 0 && now_s() - last_input > 60.0 * after * (s_watching ? 4 : 1)) || s_asked) {     /* (who looks at them is not away) */
                 s_watching = false;
-                if (jelly5_vr_active())
+                if (ui::hall::on())
+                    s_sits = s_watching = true, s_watch_since = now_s();
+                else if (jelly5_vr_active())
                     s_saver.start(saver_slides(), now_s() - t0);
                 else
                     s_leaves = true;

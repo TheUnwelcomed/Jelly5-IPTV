@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/screen.h"
+#include "ui/hall.h"
 #include "ui/sound.h"
 #include "ui/theme.h"
 #include "app/seerr_service.h"
@@ -141,6 +142,8 @@ void vr_room_glow(const std::string &blurhash, float opacity)
     if (!t)
         return;
     gfx::vr_room_art(t, {-480, -270, 2880, 1620}, opacity);   /* what the room's glass frosts */
+    if (hall::on())                     /* Jelly5-IPTV, JELLY5_HALL_V1: (there is a place round him already) */
+        return;
     const float d = gfx::vr_depth_now();
     gfx::vr_depth(-7.f);
     /* ~185 degrees by ~100, thinning out to nothing well inside that */
@@ -448,20 +451,20 @@ static uint32_t blurhash_colour(const std::string &hash)
     return 0xff000000u | (v & 0xffffffu);
 }
 
-/* Its pictures, for a screen: one without letters on it, if there is one. */
-static World::Title title_of(jf::Client &c, const jf::Item &it)
+World::Title title_of(jf::Client &c, const jf::Item &it)
 {
     World::Title t;
+    const int wide = hall::on() ? 1920 : 960;       /* (JELLY5_HALL_V1: that screen is larger than the TV) */
     t.poster = it.external() ? it.ext.poster : poster_url(c, it, 480);
     t.poster_hash = it.external() ? std::string() : poster_blurhash(it);
     if (it.external())
         t.wide = it.ext.backdrop;
     else if (it.type == "Episode" && !it.primary_tag.empty())
-        t.wide = c.image_url(it.id, "Primary", it.primary_tag, 960), t.wide_hash = it.primary_blurhash;
+        t.wide = c.image_url(it.id, "Primary", it.primary_tag, wide), t.wide_hash = it.primary_blurhash;
     else if (!it.backdrop_tag.empty())
-        t.wide = c.image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, 960), t.wide_hash = it.backdrop_blurhash;
+        t.wide = c.image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, wide), t.wide_hash = it.backdrop_blurhash;
     else if (!it.thumb_tag.empty())
-        t.wide = c.image_url(it.thumb_owner, "Thumb", it.thumb_tag, 960), t.wide_hash = it.thumb_blurhash;
+        t.wide = c.image_url(it.thumb_owner, "Thumb", it.thumb_tag, wide), t.wide_hash = it.thumb_blurhash;
     return t;
 }
 

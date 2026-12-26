@@ -28,7 +28,7 @@ public:
         LiveRemux, LiveHold, LateSkip,   /* Jelly5-IPTV: "Direkte-TV" */
         SeerrOn, SeerrUrl, SeerrAuth, SeerrAccount, SeerrImages, SeerrTest,
         Themes,   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
-        AppLanguage, HomePosters, Refresh, VrAuto, VrAmbilight, VrSoftness, Updates, Together, ServerInfo,
+        AppLanguage, HomePosters, Refresh, VrAuto, VrRoom, VrAmbilight, VrSoftness, Updates, Together, ServerInfo,
         DiagLog, DiagMark, DiagClear,   /* Jelly5-IPTV: "Diagnostikk", a diagnostic build only */
         About, RowCount
     };

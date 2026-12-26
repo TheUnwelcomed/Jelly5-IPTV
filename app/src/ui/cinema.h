@@ -52,10 +52,13 @@ bool colours_across(const std::string &hash, int n, uint32_t *out);
  * every hour. */
 class Programme {
 public:
+    Programme() = default;
+    /* How large the pictures of titles are that it asks for: as large as they are seen. */
+    Programme(int wide, int high) : m_wide(wide), m_high(high) {}
     /* Where the screen is, on that picture. */
     static constexpr gfx::Point kCorner[4] = {{628.2f, 322.8f}, {1291.8f, 322.8f}, {1296.0f, 697.6f}, {624.0f, 697.6f}};
     void live(const World::See &s);
-    void draw(const World::See &s) const;
+    void draw(const World::See &s, const gfx::Point *corner = kCorner) const;
     /* What it throws on the place, u from its left to its right. */
     uint32_t light(float u) const;
     /* The lights in the house: 1 before the film .. 0 while it runs. */
@@ -64,6 +67,7 @@ public:
     float titled() const { return std::max(m_show[0].on, m_show[1].on); }
 
 private:
+    int m_wide = 960, m_high = 540;
     enum Phase { Closed, Opens, Leader, Film, End, Closes };
     struct Show {
         World::Title title;

@@ -59,8 +59,10 @@ bool s_animating = false;
 int s_uploads = 0;
 bool s_pressure = false;        /* an upload found the pool full */
 
-/* Art may use ~75% of the texture pool; text and placeholders need the rest. */
-size_t budget() { return gfx::pool_size() * 3 / 4; }
+/* Art may use ~75% of the texture pool; text and placeholders need the rest. And what somebody else has
+ * of it (hold()) is not there for it: but a sixth it always has, for the pages. */
+size_t s_held = 0;
+size_t budget() { return std::max(gfx::pool_size() / 6, gfx::pool_size() * 3 / 4 - std::min(gfx::pool_size() * 3 / 4, s_held)); }
 
 /* ---- BlurHash (https://blurha.sh), decoded to 32x20 ------------------------------- */
 int d83(const std::string &s, size_t from, size_t to)
@@ -290,6 +292,8 @@ void stats(size_t *bytes, size_t *images, size_t *placeholders)
     *images = s_art.size();
     *placeholders = s_hash.size();
 }
+
+void hold(size_t bytes) { s_held = bytes; }
 
 void tick()
 {

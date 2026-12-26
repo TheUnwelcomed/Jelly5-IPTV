@@ -11,6 +11,7 @@
 #include "gfx/gfx.h"
 #include "jf/jf_client.h"
 #include "ui/anim.h"
+#include "ui/world.h"
 
 #include <cstdint>
 #include <map>
@@ -149,6 +150,8 @@ void draw_check(float cx, float cy, float size, uint32_t color);
  * under it (an album's artist, an episode's series below that). A Seerr title
  * (jf::Item::ext) has its status chip, and its name on a card of its own
  * colours while its picture loads or when there is none. */
+/* Jelly5-IPTV, JELLY5_CINEMA_V1: a title's pictures, for a screen: one without letters on it, if there is one. */
+World::Title title_of(jf::Client &c, const jf::Item &it);
 void draw_poster(jf::Client &c, const jf::Item &it, const gfx::Rect &r, float lift, float opacity);
 
 /* Where a Seerr title stands (a seerr::Status), in words: short for a chip

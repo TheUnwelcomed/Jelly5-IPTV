@@ -158,6 +158,8 @@ void load_local()
         s_all.local.vr_curved = cJSON_IsTrue(v);
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "vrAuto"))
         s_all.local.vr_auto = cJSON_IsTrue(v);
+    if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "vrRoom"); cJSON_IsNumber(v))
+        s_all.local.vr_room = std::clamp(jf::to_int<int>(cJSON_GetNumberValue(v)), 0, 1);
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "vrSoftness"))
         s_all.local.vr_softness = std::clamp(jf::to_int<int>(cJSON_GetNumberValue(v)), 0, 2);
     if (const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "homePosters"))
@@ -246,6 +248,7 @@ void set_local(const Local &l)
     cJSON_AddBoolToObject(j, "refresh120", l.refresh_120);
     cJSON_AddBoolToObject(j, "vrAmbilight", l.vr_ambilight);
     cJSON_AddNumberToObject(j, "vrSoftness", l.vr_softness);
+    cJSON_AddNumberToObject(j, "vrRoom", l.vr_room);
     cJSON_AddBoolToObject(j, "vrAuto", l.vr_auto);
     cJSON_AddNumberToObject(j, "vrFilmSize", l.vr_film_size);
     cJSON_AddBoolToObject(j, "vrCurved", l.vr_curved);

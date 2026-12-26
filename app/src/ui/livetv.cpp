@@ -7,6 +7,7 @@
  * its glass panes with the focus drop over them.
  */
 #include "ui/livetv.h"
+#include "ui/hall.h"
 #include "ui/theme.h"
 
 #include "app/i18n.h"
@@ -653,7 +654,11 @@ void LiveTv::draw_hero_item(const std::string &id, const jf::Item *p, const jf::
     /* The programme's picture, large on the right, fading into the page. */
     const std::string url = p ? program_art(m_client, *p, 1280) : std::string();
     const gfx::Rect pic{780, 0, gfx::W - 780, (gfx::W - 780) * 9.f / 16.f};
-    if (!url.empty() && theme::has_world() && !gfx::vr_scene()) {
+    World::Title own;
+    own.wide = url, own.wide_hash = p ? p->primary_blurhash : "", own.words = true;
+    if (!url.empty() && !art::failed(url) && theme::on_big_screen(own)) {
+        ;                               /* JELLY5_HALL_V1 */
+    } else if (!url.empty() && theme::has_world() && !gfx::vr_scene()) {
         if (const gfx::Texture *tex = art::get(url, 1280, 720))
             draw_melting(pic, tex, a * 0.9f * art::fade(url));
         if (art::animating())
@@ -1142,7 +1147,8 @@ void LiveTv::draw(double now, float dt)
     theme::page();   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
     theme::quiet({kPad - 10, kRulerY - 30, gfx::W - 2 * kPad + 20, gfx::H - kRulerY + 30});
     theme::veil({kPad, kRulerY + 10, gfx::W - 2 * kPad, gfx::H - kRulerY}, 0.72f, 90);
-    gfx::vr_world();   /* PS VR2: the page floats */
+    if (gfx::vr_world())   /* PS VR2: the page floats */
+        theme::veil({kPad, kRulerY + 10, gfx::W - 2 * kPad, gfx::H - kRulerY - 60}, 0.55f, 90);     /* Jelly5-IPTV, JELLY5_HALL_V1 */
     if (m_filter == Recordings && !has_recordings())
         m_filter = All;   /* (the right to record went, and nothing is recorded) */
     if (m_filter == Recordings) {
@@ -1199,7 +1205,7 @@ void draw_tuning(const std::string &channel_id, const std::string &fallback_name
 
 void show_tuning(const std::string &channel_id, const std::string &fallback_name)
 {
-    const bool room = jelly5_vr_active() != 0;
+    const bool room = jelly5_vr_active() != 0 && !hall::on();
     if (!room)   /* Jelly5-IPTV, JELLY5_WAITING_V1 */
         waiting::begin(waiting::channel(channel_id, fallback_name));
     gfx::begin_frame();

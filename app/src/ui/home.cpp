@@ -461,6 +461,14 @@ void Home::draw_backdrop(float dt)
     const bool room = gfx::vr_scene();
     for (size_t i = 0; i < m_bd.size() && i < 8; i++)   /* PS VR2: the room takes the title's colours */
         vr_room_glow(m_bd[i].hash, share[i]);
+    if (room) {                          /* Jelly5-IPTV, JELLY5_HALL_V1 */
+        World::Title t;
+        if (!m_bd.empty() && m_bd.back().url.compare(0, 7, "colour:") != 0)
+            t.wide = m_bd.back().url, t.wide_hash = m_bd.back().hash;
+        t.words = true;
+        if (theme::on_big_screen(t))
+            return;
+    }
     gfx::fill(full, room ? 0xff000000u : kBg);   /* (the room: the hole the layers are added into) */
     if (!m_bd.empty() && m_now - m_bd.back().since < 30.0)
         m_animating = true;   /* the drift moves */

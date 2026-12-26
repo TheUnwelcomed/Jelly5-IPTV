@@ -113,6 +113,25 @@ void Brood::enough(uint32_t who, bool disgusted)
         }
 }
 
+/* He looks at it. It says hello, in light; and if it is not shy, or knows him, it comes to see him too. */
+void Brood::look_at(uint32_t own, double now)
+{
+    for (One &o : m_all) {
+        if (o.own != own || o.leaves || o.fades || o.act == One::Pass || o.act == One::Together)
+            continue;
+        o.flash = 1, o.asleep = std::min(o.asleep, 0.4f);
+        o.spinning += o.between(-1.6f, 1.6f);
+        if (friends::Friend *f = friends::by(o.who))
+            o.tame = f->tame = std::min(1.f, o.tame + 0.004f);
+        if (o.act != One::Glass && o.size < 150 && o.chance() < 0.25f + 0.45f * o.bold + 0.5f * o.tame) {
+            o.act = One::Glass, o.since = now, o.until = now + o.between(7, 13) + 5 * o.tame, o.card.w = 0, o.spot = -1;
+            o.to = o.at, o.tired_of_glass = 1;
+        } else if (o.act != One::Glass && o.bold + o.tame < 0.5f) {     /* a shy one turns aside a little */
+            o.push({(o.chance() < 0.5f ? -1 : 1) * 1.2f * o.s(), 0.5f * o.s(), 0});
+        }
+    }
+}
+
 void Brood::thrill(Point at, float reach)
 {
     for (One &o : m_all)
@@ -142,7 +161,7 @@ void Brood::born(One &o, const Sea &sea, double now, bool at_once)
     } else {
         o.bold = o.chance(), o.lazy = o.chance(), o.social = o.chance(), o.nosy = o.between(0.15f, 1);
         if (!o.guest) {
-            o.kind = o.chance() < 0.3f ? (int)Kind::Wire : any_of(Kind::Common, o.chance());
+            o.kind = m_mixed > 0 && o.chance() < m_mixed ? any_of(Kind::Uncommon, o.chance()) : o.chance() < 0.3f ? (int)Kind::Wire : any_of(Kind::Common, o.chance());
             const Kind &k = kind_of(o.kind);
             o.size = k.small + (k.large - k.small) * std::pow(o.chance(), 1.6f);
         }
@@ -187,10 +206,10 @@ void Brood::come(const Sea &sea, double now)
     o.bold = 0.4f + 0.6f * o.bold, o.nosy = 0.5f + 0.5f * o.nosy, o.lazy *= 0.6f;
     o.until_home = now + o.between(170, 380);
     if (v.kind == Kind::Sky || v.kind == Kind::Aurora) {        /* it goes by, far off, and is in no hurry */
-        o.z = o.to_z = v.kind == Kind::Sky ? 0.06f : 0.14f;
+        o.z = o.to_z = sea.passes_z > -1 ? sea.passes_z : v.kind == Kind::Sky ? 0.06f : 0.14f;
         const bool left = o.at.x < sea.room.x + sea.room.w / 2;
         o.side = left ? 1.f : -1.f;
-        o.at = {left ? sea.room.x - 0.9f * o.s() : sea.room.x + sea.room.w + 0.9f * o.s(), sea.room.y + sea.room.h * o.between(0.42f, 0.62f)};
+        o.at = {left ? sea.room.x - 0.9f * o.s() : sea.room.x + sea.room.w + 0.9f * o.s(), sea.room.y + sea.room.h * (sea.passes + o.between(-0.08f, 0.12f))};
         o.put(o.at, o.z, v.seed);
         o.up = jelly::unit({o.side * 0.9f, 0.6f, 0});
         begin(o, One::Pass, sea, now);
@@ -307,7 +326,7 @@ void Brood::begin(One &o, One::Act a, const Sea &sea, double now)
         o.pace = o.between(0.12f, 0.45f);
         o.until = now + o.between(6, 15);
         if (o.kind == Kind::Upside) {   /* down to the bottom, and there on its back */
-            o.to = {limit(o.at.x + o.between(-7, 7) * S, r.x + 1.2f * S, r.x + r.w - 1.2f * S), gfx::H - 6 - o.high()};
+            o.to = {limit(o.at.x + o.between(-7, 7) * S, r.x + 1.2f * S, r.x + r.w - 1.2f * S), sea.floor - 6 - o.high()};
             o.pace = 1;
             o.until = now + o.between(30, 80);
         }
@@ -559,7 +578,7 @@ bool Brood::hold_on(One &o, const Sea &sea, double now, float dt)
 void Brood::act(One &o, const Sea &sea, double now, float dt)
 {
     const gfx::Rect &r = sea.room;
-    const float S = o.s(), e = o.energy, brisk = limit(std::sqrt(52 / std::max(12.f, S)), 0.42f, 1.7f);     /* (the small ones make more of an effort) */
+    const float S = o.s(), e = o.energy, brisk = limit(std::sqrt(52 / std::max(12.f, o.real())), 0.42f, 1.7f);     /* (the small ones make more of an effort) */
     const Point water = current_at(o.at, now);
     if (o.fades) {
         o.seen = ease(o.seen, 0, 3, dt);
@@ -598,9 +617,9 @@ void Brood::act(One &o, const Sea &sea, double now, float dt)
     case One::Drift:
         if (o.kind == Kind::Upside) {
             o.lies = size(o.to - o.at) < 1.6f * S;
-            goal.y = gfx::H - 6 - o.high();
+            goal.y = sea.floor - 6 - o.high();
             pace = o.lies ? 0.5f : 1.0f;
-            o.to_z = 0.55f;
+            o.to_z = sea.floor_z;
             break;
         }
         if (o.chance() < dt * 0.1f)
@@ -629,14 +648,15 @@ void Brood::act(One &o, const Sea &sea, double now, float dt)
         const float w = std::remainder(o.way, 2 * kPi);
         goal = into({t.at.x + far * std::cos(w), t.at.y - std::fabs(far * std::sin(w)) * 0.9f - 0.2f * S}, 30);
         pace = 1.1f;
-        o.to_z = 0.42f;
+        o.to_z = t.z > -1 ? t.z : 0.42f;
         break;
     }
     case One::Sit:
     case One::Nap: {
         /* on a place of the scene, or on the edge of a poster: its bell over it, its ropes behind */
         const float under = o.kind == Kind::Upside ? o.high() : 0.f;         /* (it lies on its back) */
-        const Point place = o.card.w > 0 ? Point{o.card.x + o.card.w * o.way, o.card.y - 0.02f * S} : sea.seats[(size_t)std::min(std::max(0, o.spot), (int)sea.seats.size() - 1)].at;
+        const Sea::Spot none, &spot = o.card.w > 0 || sea.seats.empty() ? none : sea.seats[(size_t)std::min(std::max(0, o.spot), (int)sea.seats.size() - 1)];
+        const Point place = o.card.w > 0 ? Point{o.card.x + o.card.w * o.way, o.card.y - 0.02f * S} : spot.at;
         const Point seat{place.x, place.y - under};
         const float d = size(seat - o.at);
         held = d < 0.55f * S;
@@ -644,7 +664,7 @@ void Brood::act(One &o, const Sea &sea, double now, float dt)
         o.to = seat;
         goal = {seat.x, seat.y - (d > 1.5f * S ? 1.1f : 0.f) * S};      /* from above, then down on it */
         pace = d > 3 * S ? 1.5f : 0.8f;
-        o.to_z = 0.55f;
+        o.to_z = spot.z > -1 ? spot.z : 0.55f;
         if (o.act == One::Nap && held)      /* it sleeps closer to somebody it likes */
             for (One &p : m_all)
                 if (&p != &o && p.act == One::Nap && size(p.at - o.at) < 2.2f * (S + p.s()))
@@ -754,7 +774,7 @@ void Brood::act(One &o, const Sea &sea, double now, float dt)
         }
         goal = o.to = sea.food[best];
         pace = 1.9f + 0.9f * e;
-        o.to_z = 0.5f;
+        o.to_z = sea.food_z;
         if (size(goal - o.at) < 0.55f * S + 8 && std::find(m_eaten.begin(), m_eaten.end(), (int)best) == m_eaten.end()) {
             m_eaten.push_back((int)best);
             o.hunger = std::max(0.f, o.hunger - 0.55f), o.flash = 1;
@@ -826,9 +846,9 @@ void Brood::act(One &o, const Sea &sea, double now, float dt)
         }
         break;
     case One::Pass: {                   /* all the way across, and it looks neither right nor left */
-        goal = {o.at.x + o.side * 3 * S, r.y + r.h * (0.50f + 0.10f * drift(now * 0.03, 410 + o.own))};
+        goal = {o.at.x + o.side * 3 * S, r.y + r.h * (sea.passes + 0.10f * drift(now * 0.03, 410 + o.own))};
         pace = o.kind == Kind::Sky ? 0.42f : 0.5f;
-        o.to_z = o.kind == Kind::Sky ? 0.06f : 0.14f;
+        o.to_z = sea.passes_z > -1 ? sea.passes_z : o.kind == Kind::Sky ? 0.06f : 0.14f;
         const bool gone = o.side > 0 ? o.at.x > r.x + r.w + 0.75f * S : o.at.x < r.x - 0.75f * S;
         if (gone && now - o.since > 20)
             o.leaves = true;
@@ -859,6 +879,8 @@ void Brood::act(One &o, const Sea &sea, double now, float dt)
         o.v.x += (way - o.v.x) * k;
         o.v.y += (0.25f * (o.at.y - goal.y) - o.v.y) * k;
     }
+    if (sea.keep)
+        sea.keep(o, held, dt);
 }
 
 /* --- what they do together ------------------------------------------------------------------------------ */
@@ -899,7 +921,7 @@ std::vector<const Brood::One *> Brood::places() const
 bool Brood::with_all(One &o, const Sea &sea, double now, float dt, Point *goal, float *pace, float *hurry)
 {
     const gfx::Rect &r = sea.room;
-    const float S = o.s(), brisk = limit(std::sqrt(52 / std::max(12.f, S)), 0.42f, 1.7f);
+    const float S = o.s(), brisk = limit(std::sqrt(52 / std::max(12.f, o.real())), 0.42f, 1.7f);
     const auto fast = [&](float pixels) { return pixels / std::max(8.f, S * brisk); };      /* (as a pace) */
     const int i = (int)(&o - m_all.data());
     switch (m_event) {
@@ -1002,6 +1024,23 @@ void Brood::live(const Sea &sea, double now, float dt)
 {
     m_eaten.clear();
     m_now = now;
+    /* Something to eat, all of a sudden: who is hungry does not first finish what it was at; and the two or
+     * three that are nearest are on their way already. */
+    if (!sea.food.empty() && !m_fed) {
+        const auto may = [](const One &o, float least) { return o.hunger > least && o.act != One::Nap && o.act != One::Pass && o.act != One::Eat && !o.leaves; };
+        for (One &o : m_all)
+            if (may(o, 0.25f) && o.chance() < 0.75f)
+                o.until = std::min(o.until, now + o.between(0.2f, 1.8f));
+        for (size_t k = 0; k < std::min((size_t)3, sea.food.size()); k++) {
+            One *next = nullptr;
+            for (One &o : m_all)
+                if (may(o, 0.12f) && (!next || size(sea.food[k] - o.at) < size(sea.food[k] - next->at)))
+                    next = &o;
+            if (next && size(sea.food[k] - next->at) < 1500)
+                next->to = sea.food[k], begin(*next, One::Eat, sea, now);
+        }
+    }
+    m_fed = !sea.food.empty();
     /* who is to be here: the friends themselves, or so many */
     static std::vector<uint32_t> cast;
     cast.clear();
@@ -1078,7 +1117,7 @@ void Brood::live(const Sea &sea, double now, float dt)
         /* It is only a visit: once he has had time to see it, it is in the book. */
         const Point heart = o.on(0, 0.3f);
         const bool covered = o.z < 0.95f && std::any_of(sea.cards.begin(), sea.cards.end(), [&](const gfx::Rect &c) { return in(c, heart, -0.2f * std::min(100.f, o.s())); });
-        if (in({0, 0, gfx::W, gfx::H}, heart) && !covered && o.seen > 0.5f)
+        if (in(sea.view, heart) && !covered && o.seen > 0.5f)
             o.met += dt;
         if (o.met > 2.5f && !o.noted) {
             o.noted = true;
@@ -1133,6 +1172,14 @@ void Brood::live(const Sea &sea, double now, float dt)
 
 /* --- how it looks -------------------------------------------------------------------------------- */
 
+Coat Brood::coat_of(const One &o, const Ink *inks, int n, float natural)
+{
+    const Kind &k = kind_of(o.kind);
+    const Ink &ink = inks[o.own % (uint32_t)std::max(1, n)];
+    const float own = k.rarity >= Kind::Rare || k.season ? 1.f : k.rarity == Kind::Uncommon ? std::max(0.4f, natural) : natural;
+    return own >= 1 ? own_coat(o.kind, o.own) : between(lit_coat(ink.line, ink.deep, ink.core, ink.pale, ink.glow), own_coat(o.kind, o.own), own);
+}
+
 void Brood::draw(const Ink *inks, int n, Which which, float strength, float dx, float natural) const
 {
     gfx::Drawing &d = m_drawing[which], &l = m_light[which];
@@ -1149,10 +1196,7 @@ void Brood::draw(const Ink *inks, int n, Which which, float strength, float dx, 
     const double now = m_now;
     for (const One *o : order) {
         const float glass = clamp01((o->z - 0.95f) / 0.12f), near = clamp01(o->z);
-        const Kind &k = kind_of(o->kind);
-        const Ink &ink = inks[o->own % (uint32_t)std::max(1, n)];
-        const float own = k.rarity >= Kind::Rare || k.season ? 1.f : k.rarity == Kind::Uncommon ? std::max(0.4f, natural) : natural;
-        const Coat coat = own >= 1 ? own_coat(o->kind, o->own) : between(lit_coat(ink.line, ink.deep, ink.core, ink.pale, ink.glow), own_coat(o->kind, o->own), own);
+        const Coat coat = coat_of(*o, inks, n, natural);
         /* what is far off is dim: the water is between */
         const float a = o->seen * (which == AtGlass ? glass : 1 - glass) * (o->size > 190 ? 0.80f : 0.34f + 0.62f * near) * (1 - 0.35f * o->asleep);
         o->draw(d, l, coat, a, now);

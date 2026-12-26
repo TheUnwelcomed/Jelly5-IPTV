@@ -121,6 +121,10 @@ void drawn(double now)
     s_focus.moved = false;
 }
 
+static bool s_around = false;
+static float s_ahead = 0;
+void around(bool is, float ahead) { s_around = is, s_ahead = ahead; }
+
 void tick(int kind, const Brood *crowd, uint32_t nearest, const Tides &tides, float asleep, double now, float dt)
 {
     s_theme = kind;
@@ -166,7 +170,7 @@ void tick(int kind, const Brood *crowd, uint32_t nearest, const Tides &tides, fl
         }
         const bool beats = w->beat < 0.10f && o.beat >= 0.10f && o.beat < 0.6f;
         w->beat = o.beat;
-        if (!beats || o.asleep > 0.6f || o.seen < 0.3f || o.at.x < -80 || o.at.x > 2000)
+        if (!beats || o.asleep > 0.6f || o.seen < 0.3f || (!s_around && (o.at.x < -80 || o.at.x > 2000)))
             continue;
         const bool heard = nearest && o.who == nearest;
         if (!heard && wait > 0)
@@ -174,8 +178,9 @@ void tick(int kind, const Brood *crowd, uint32_t nearest, const Tides &tides, fl
         wait = 0.16f;
         Post p;
         p.what = Post::Note, p.which = (uint8_t)std::max(0, std::min(255, o.kind));
-        p.x = std::max(0.f, std::min(1.f, o.at.x / 1920.f));
-        p.a = (0.30f + 0.55f * std::max(0.f, std::min(1.f, o.z))) * (0.55f + 0.45f * o.depth) * o.seen;
+        p.x = s_around ? 0.5f + 0.46f * std::sin((o.at.x / Medusa::kDegree - s_ahead) * 0.01745329f) : std::max(0.f, std::min(1.f, o.at.x / 1920.f));
+        const float near = s_around ? 1.2f - Medusa::metres(o.z) / 9 : o.z;
+        p.a = (0.30f + 0.55f * std::max(0.f, std::min(1.f, near))) * (0.55f + 0.45f * o.depth) * o.seen;
         p.a = heard ? std::max(0.8f, 1.4f * p.a) : std::min(0.74f, nearest ? 0.6f * p.a : p.a);
         p.b = o.size;
         p.who = o.who ? o.who : o.own;

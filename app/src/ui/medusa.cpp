@@ -255,12 +255,13 @@ Coat between(const Coat &a, const Coat &b, float t)
 /* --- its shape -------------------------------------------------------------------------------------- */
 
 float Medusa::s_closer = 1;
+bool Medusa::s_round = false;
+Medusa::Eye Medusa::s_eye;
 static int s_part = 0;                  /* one of the three that make a glitch */
 
 namespace {
 
 constexpr float kSin = 0.342f, kCos = 0.940f;           /* it is seen from a little above */
-constexpr Vec kEye{0, kSin, kCos};
 constexpr int kDown = 12, kRound = 32;
 constexpr int kBends = 12;                              /* pieces of the sheet, from its top to its edge */
 
@@ -380,7 +381,12 @@ struct Medusa::Shape {
 
 Point Medusa::seen(Vec p) const
 {
-    const float S = s(), k = 4.4f * S / std::max(1.3f * S, 4.4f * S - dot(p, kEye));
+    if (s_eye.on) {                     /* (on a picture that stands right before that eye) */
+        const float l = std::max(1.f, dot(s_eye.from, s_eye.to)), k = l / std::max(0.15f * l, l - dot(p, s_eye.to));
+        const Vec q = s_eye.from + (p - s_eye.from) * k;
+        return {at.x + dot(q, s_eye.right), at.y - dot(q, s_eye.up)};
+    }
+    const float S = s(), k = 4.4f * S / std::max(1.3f * S, 4.4f * S - dot(p, s_eye.to));
     return {at.x + p.x * k, at.y - (p.y * kCos - p.z * kSin) * k};
 }
 
@@ -438,7 +444,7 @@ void Medusa::shape(Shape &o, int down, int round) const
             o.h[j][i] = o.h[j][i] * k.tall + o.top;
             const float t = o.lie[j][i];
             o.n[j][i] = (o.side * c + o.b * s) * std::sin(t) + o.up * std::cos(t);
-            o.facing[j][i] = dot(o.n[j][i], kEye);
+            o.facing[j][i] = dot(o.n[j][i], s_eye.to);
             o.q[j][i] = seen(o.place(o.r[j][i], o.h[j][i], a));
         }
     }
@@ -545,7 +551,7 @@ void Medusa::swim(Point there, float deep, float pace, float hurry, bool held, P
     const float need = clamp01(jelly::size(miss) / S / 2.2f + (miss.y > 0.1f * S ? 0.22f : 0.f)) * (1 - 0.85f * asleep) * (held ? 0.25f : 1.f);
     effort = ease(effort, need, need > effort ? 5 : 1.6f, dt);
     /* the small ones beat quicker */
-    const float quick = std::sqrt(46 / std::max(14.f, S)) * std::max(0.05f, k.quick);
+    const float quick = std::sqrt(46 / std::max(14.f, real())) * std::max(0.05f, k.quick);
     const float every = std::max(0.34f, (3.4f - 2.6f * effort) * (1 + 1.3f * asleep) / quick);
     if (k.quick > 0) {
         beat += dt * haste / every;
@@ -578,7 +584,7 @@ void Medusa::swim(Point there, float deep, float pace, float hurry, bool held, P
             v = v + (far * 9.f - v * 5.f) * h;
         at.x += v.x * h, at.y -= v.y * h, z += v.z * h / kDeep;
     }
-    z = std::max(-0.1f, std::min(1.5f, z));
+    z = std::max(s_round ? kLeast : -0.1f, std::min(1.5f, z));
     /* about itself; and across it stays across */
     const float spin = spinning * dt, cs = std::cos(spin), sn = std::sin(spin);
     m_side = unit(m_side - up * dot(m_side, up));
@@ -625,7 +631,7 @@ void Medusa::dart(Point there, float deep, float pace, bool held, Point current,
     const Vec hover{0, 0.055f * S * (float)std::sin(now * 1.9 + own % 7), 0};
     const Vec want = held ? far * 6 + hover : m_dart + hover;
     v = v + (want - v) * (1 - std::exp(-13 * dt));
-    at.x += v.x * dt, at.y -= v.y * dt, z = std::max(-0.1f, std::min(1.5f, z + v.z * dt / kDeep));
+    at.x += v.x * dt, at.y -= v.y * dt, z = std::max(s_round ? kLeast : -0.1f, std::min(1.5f, z + v.z * dt / kDeep));
     up = unit(up + (unit(Vec{0.16f * v.x / S, 1, 0.10f + 0.16f * v.z / S}) - up) * (1 - std::exp(-7 * dt)));
     m_side = unit(m_side - up * dot(m_side, up));
     const float spin = 0.55f * dt, cs = std::cos(spin), sn = std::sin(spin);
@@ -1114,7 +1120,7 @@ void Medusa::draw_alien(gfx::Drawing &d, gfx::Drawing &light, const Shape &o, co
     for (int i = 0; i < signs; i++) {
         const float angle = turn + 2 * kPi * (float)i / signs;
         const Vec p = o.place(0.86f, high + 0.05f * std::sin(3 * angle), angle);
-        const float to = dot(p, kEye) / (0.86f * S);
+        const float to = dot(p, s_eye.to) / (0.86f * S);
         if ((to > 0) != front)
             continue;
         const uint32_t n = own * 5 + (uint32_t)i * 101 + (uint32_t)(int64_t)(now / 6.5 + 0.37 * i) * 977;       /* (it changes) */
@@ -1215,7 +1221,7 @@ void Medusa::draw_inside(gfx::Drawing &d, gfx::Drawing &light, const Shape &o, c
         const auto moon = [&](int i, float back) {
             const float g = (float)std::fmod(now * (1.5 - 0.22 * i), 2.0 * kPi) + 2.1f * (float)i - back, far = (0.185f + 0.040f * (float)i) * S, tilt = 0.55f * (float)(i - 1);
             const Vec x = m_side * (std::cos(g) * far) + b * (std::sin(g) * far) + up * (std::cos(g + 1.1f * (float)i) * tilt * far * 0.75f);
-            return std::pair<Point, float>{seen(mid_ + x), dot(x, kEye)};
+            return std::pair<Point, float>{seen(mid_ + x), dot(x, s_eye.to)};
         };
         const auto moons = [&](bool front) {
             for (int i = 0; i < 3; i++) {
@@ -1314,7 +1320,7 @@ void Medusa::draw(gfx::Drawing &d, gfx::Drawing &light, const Coat &c, float a, 
     /* what hangs behind it */
     const auto before = [&](int rope) {
         Vec way;
-        return dot(root(rope, &way) - up * dot(root(rope, &way), up), kEye) > 0;
+        return dot(root(rope, &way) - up * dot(root(rope, &way), up), s_eye.to) > 0;
     };
     for (int r = 0; r < k.threads; r++)
         if (k.hangs != Kind::Curtain && !before(r))
@@ -1360,7 +1366,7 @@ void Medusa::draw(gfx::Drawing &d, gfx::Drawing &light, const Coat &c, float a, 
             break;
         }
         case Kind::Crystal:
-            base = blend(base, hue(0.12f * (float)i + 0.35f * v + 0.6f * dot(n, kEye)), 0.22f);
+            base = blend(base, hue(0.12f * (float)i + 0.35f * v + 0.6f * dot(n, s_eye.to)), 0.22f);
             solid = 0.22f + 0.66f * std::pow(sun, 3.f);
             break;
         case Kind::Record: {            /* two wedges of light that stay where they are, however it turns */
@@ -1416,7 +1422,7 @@ void Medusa::draw(gfx::Drawing &d, gfx::Drawing &light, const Coat &c, float a, 
         for (int i = 0; i < many; i++) {
             const float angle = 2.399f * (float)i, v = 0.10f + 0.86f * std::sqrt(((float)i + 0.5f) / many), sway = 0.03f * drift(now * 0.23 + i, 940 + own);
             const Vec p = o.on(v, angle, 0.03f + sway, -0.02f);
-            puff[i] = {seen(p), S * (0.150f + 0.085f * hash(own + 90 + (uint32_t)i)) * (1.10f - 0.30f * v), dot(p, kEye), clamp01(0.5f + 0.9f * dot(p, up) / (o.top * S + 1) - 0.25f)};
+            puff[i] = {seen(p), S * (0.150f + 0.085f * hash(own + 90 + (uint32_t)i)) * (1.10f - 0.30f * v), dot(p, s_eye.to), clamp01(0.5f + 0.9f * dot(p, up) / (o.top * S + 1) - 0.25f)};
         }
         std::sort(puff, puff + many, [](const Puff &x, const Puff &y) { return x.z < y.z; });
         for (const Puff &x : puff) {
@@ -1541,7 +1547,7 @@ void Medusa::draw(gfx::Drawing &d, gfx::Drawing &light, const Coat &c, float a, 
             }
             rib(angle, 0.03f, 1, w * (kind == Kind::Pumpkin ? 1.5f : 0.62f), c.line, (kind == Kind::Moon ? 0.30f : kind == Kind::Mane ? 0.5f : 0.70f) * c.wire);
         }
-    const Vec before_ = kEye - up * dot(kEye, up);      /* the side of it that is towards the viewer */
+    const Vec before_ = s_eye.to - up * dot(s_eye.to, up);      /* the side of it that is towards the viewer */
     const float to_eye = std::atan2(dot(before_, o.b), dot(before_, o.side));
     if (kind == Kind::Spotted)
         for (int i = 0; i < 34; i++) {
@@ -1641,7 +1647,7 @@ void Medusa::draw(gfx::Drawing &d, gfx::Drawing &light, const Coat &c, float a, 
         struct tm tm{};
         localtime_r(&t0, &tm);
         const float r0 = 0.30f * S, sec = (float)tm.tm_sec, min = (float)tm.tm_min + sec / 60, hour = (float)(tm.tm_hour % 12) + min / 60;
-        const Point m = seen(up * (0.46f * o.top * S) + kEye * (0.30f * S));
+        const Point m = seen(up * (0.46f * o.top * S) + s_eye.to * (0.30f * S));
         Point dial[36];
         for (int i = 0; i < 36; i++)
             dial[i] = {m.x + r0 * std::cos(2 * kPi * (float)i / 36), m.y + r0 * std::sin(2 * kPi * (float)i / 36)};

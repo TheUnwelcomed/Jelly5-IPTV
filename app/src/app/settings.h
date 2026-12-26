@@ -39,6 +39,7 @@ struct Local {
     int vr_film_size = 1;        /* PS VR2: a film's screen, 0 Liten 48, 1 Middels 64, 2 Stor 80, 3 Kino 96 degrees */
     bool vr_curved = true;       /* PS VR2: a curved screen (else flat) */
     bool vr_auto = true;         /* PS VR2: into VR when the headset goes on, back to the TV when it comes off */
+    int vr_room = 1;             /* Jelly5-IPTV, JELLY5_HALL_V1: PS VR2: 0 the dim room, 1 the cinema of Atlantis (ui/hall.h) */
     int vr_softness = 1;         /* PS VR2: 0 Skarp, 1 Balansert, 2 Rolig (thin lines steady as the head moves) */
     bool home_posters = false;   /* Home's library rows as portrait posters (Latest, Recommended, genres, My List) */
     int upscale = 0;             /* EVO_AGC_UPSCALE_*: 0 off, 1 Skarp (FSR 1), 2 AI (Anime4K); video smaller than the screen, SDR only */

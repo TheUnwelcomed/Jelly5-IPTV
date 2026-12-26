@@ -600,7 +600,8 @@ void Login::draw(double now, float dt)
     theme::page(0.4f);   /* Jelly5-IPTV, JELLY5_THEMES_V1 */
     theme::quiet({kPad, 180, 960, 560});
     theme::veil({kPad + 40, 200, 1000, 130}, 0.45f, 100);
-    gfx::vr_world();   /* PS VR2: the page floats */
+    if (gfx::vr_world())   /* PS VR2: the page floats */
+        theme::veil({kPad, 200, 1000, 560}, 0.45f, 160);        /* JELLY5_HALL_V1 */
     s_drop = &m_drop;
     s_focused = false;
     s_later.clear();

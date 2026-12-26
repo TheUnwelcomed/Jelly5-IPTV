@@ -389,7 +389,11 @@ void SeerrDetail::draw(double now, float dt)
     if (m_loaded && (art::failed(backdrop) || !art::get(backdrop, 1920, 1080)) && !m_item.ext.backdrop.empty() &&
         art::get(m_item.ext.backdrop, 1920, 1080))
         backdrop = m_item.ext.backdrop;   /* the full one still on its way: keep showing the row's */
-    if (backdrop.empty() || art::failed(backdrop))
+    World::Title own;                               /* Jelly5-IPTV, JELLY5_HALL_V1 */
+    own.wide = art::failed(backdrop) ? "" : backdrop, own.poster = m_item.ext.poster, own.words = m_page.value < 60;
+    if (theme::on_big_screen(own))
+        ;
+    else if (backdrop.empty() || art::failed(backdrop))
         draw_title_card(full, "", m_item.ext.tmdb_id, 0, 0.6f);   /* its colours, at least */
     else
         art::draw(full, backdrop, "", 1920, 1080, 0, 1.f, 0);

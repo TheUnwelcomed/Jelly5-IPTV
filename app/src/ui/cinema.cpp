@@ -227,7 +227,7 @@ void Programme::live(const World::See &s)
         const bool is = &w == &m_show[m_now];
         if (!some && is && w.wanted && s.now - s.title_seen > 5)
             w.wanted = false;                       /* he has left: the house goes on with its own */
-        const bool ready = is && w.wanted && (w.on > 0 || art::get(w.title.picture(), 960, 540));
+        const bool ready = is && w.wanted && (w.on > 0 || art::get(w.title.picture(), m_wide, m_high));
         w.on = ready ? std::min(1.f, w.on + s.dt / 0.55f) : is && w.wanted ? w.on : std::max(0.f, w.on - s.dt / 0.8f);
     }
 
@@ -358,9 +358,8 @@ float draw_velvet(float open, double now, float emblem)
     return aside;
 }
 
-void Programme::draw(const World::See &s) const
+void Programme::draw(const World::See &s, const Point *c) const
 {
-    const Point *c = kCorner;
     const float x0 = std::min(c[0].x, c[3].x), x1 = std::max(c[1].x, c[2].x), y0 = c[0].y, y1 = c[2].y;
     gfx::push_scissor({x0, y0, x1 - x0, y1 - y0});
     if (titled() < 0.995f) {
@@ -379,7 +378,7 @@ void Programme::draw(const World::See &s) const
     /* the title he is on, as large as the screen is, and slowly nearer */
     for (int k = 1; k >= 0; k--) {
         const Show &w = m_show[k ? m_now ^ 1 : m_now];
-        const gfx::Texture *t = w.on > 0 ? art::get(w.title.picture(), 960, 540) : nullptr;
+        const gfx::Texture *t = w.on > 0 ? art::get(w.title.picture(), m_wide, m_high) : nullptr;
         if (!t)
             continue;
         const float age = (float)(s.now - w.since), near = 1 / (1.03f + 0.10f * (1 - std::exp(-age / 14)));

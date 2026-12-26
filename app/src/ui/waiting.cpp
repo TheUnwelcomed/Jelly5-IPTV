@@ -5,6 +5,8 @@
  * JELLY5_WAITING_V1: see waiting.h.
  */
 #include "ui/waiting.h"
+#include "jelly5_vr.h"
+#include "ui/hall.h"
 #include "app/i18n.h"
 #include "app/livetv.h"
 #include "app/spawn.h"
@@ -665,7 +667,7 @@ void begin(const What &w)
     gather();
     /* JELLY5_SOUND_V1: it is heard to begin, and the music goes, before the player has the speakers */
     sound::ebb();
-    switch (theme::kind()) {
+    switch (hall::on() ? (int)theme::Premiere : theme::kind()) {
     case theme::Station:
     case theme::Reef: sound::play(sound::Static, 0.42f); break;
     case theme::Premiere: sound::play(sound::Curtain); break;
@@ -675,16 +677,32 @@ void begin(const What &w)
     }
 }
 
+/* JELLY5_HALL_V1: PS VR2: he sits in the cinema of Atlantis: it is that one's curtain, whatever the theme. */
+static int kind_now() { return hall::on() ? (int)theme::Premiere : theme::kind(); }
+
 void draw(bool come)
 {
     if (!s.on)
         return;
+    /* and while the menus' room is still there it hangs before the big screen: drawn all over the page's
+     * ground, which is what that shows (the film's own room has the screen's picture under it already) */
+    const bool screen = hall::on() && gfx::margin_x() > 0;
+    struct On {
+        const bool is;
+        ~On()
+        {
+            if (is)
+                gfx::pop_place(), gfx::vr_world();
+        }
+    } on_screen{screen};
+    if (screen)
+        gfx::push_place(-gfx::margin_x(), -gfx::margin_y(), (gfx::W + 2 * gfx::margin_x()) / gfx::W);
     const double now = art::now();
     const float dt = (float)std::max(0.0, std::min(0.1, now - s.last)), t = (float)(now - s.since);
     s.last = now;
     if (come && s.came < 0)
         s.came = now;
-    const int kind = theme::kind();
+    const int kind = kind_now();
     const float left = s.came < 0 ? 0 : clamp01((float)(now - s.came) / goes_in(kind));
     if (left >= 1) {
         s.on = false;
@@ -754,7 +772,13 @@ void meanwhile(const std::function<void()> &job)
         job();
         return;
     }
+    double last = art::now();
     while (!done->is) {
+        const double now = art::now();
+        hall::frame((float)std::min(0.1, now - last), false, false, 0);
+        last = now;
+        if (jelly5_vr_active())
+            jelly5_vr_begin_frame();    /* (in the headset its slots pace them) */
         gfx::begin_frame();
         art::tick();
         draw(false);
