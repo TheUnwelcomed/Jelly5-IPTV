@@ -4374,6 +4374,7 @@ static struct {
     float    crop_t, crop_b;     /* a film's black bars, cut off (eased): the screen is its picture */
     int      world_this_frame;   /* captured and cleared already (a page fading in over another) */
     int      world_fresh;        /* this frame's background is in world_a (not a VR screen's clear) */
+    evo_agc_vr_hall_t hall;      /* Jelly5-IPTV, JELLY5_HALL_V1: a place of the app's own, in the room's stead (draw NULL: none) */
 } s_vr = { .off = -1, .amb_on = 1, .menu_deg = 76.0f, .film_deg = 64.0f, .film_deg_k = 64.0f, .span_k = 180.0f, .softness = 1, .tap_rgba = 0xffffffffu, .border = {1, 0, 0, 0, 0}, .border_prev = {1, 0, 0, 0, 0}, .inconsistent = 10 };
 
 static float s_vr_dir[VR_GRID_W * VR_GRID_H][3];
@@ -4467,15 +4468,17 @@ static vr_screen_t vr_screen(void)
     vr_screen_t s;
     s.pitch = 0.0f;
     s.e = e;
-    s.r = 3.0f + (6.0f - 3.0f) * e;
-    s.half_w = (s_vr.menu_deg + (s_vr.film_deg_k - s_vr.menu_deg) * e) * 0.5f * VR_PI / 180.0f;
+    const int hall = s_vr.hall.draw != NULL;   /* (a hall has a screen of its own: flat, and there it hangs) */
+    const float film_half = hall ? s_vr.hall.half : s_vr.film_deg_k * 0.5f * VR_PI / 180.0f, menu_half = s_vr.menu_deg * 0.5f * VR_PI / 180.0f;
+    s.r = 3.0f + ((hall ? s_vr.hall.far : 6.0f) - 3.0f) * e;
+    s.half_w = menu_half + (film_half - menu_half) * e;
     const float aspect = g_agc_dev.height ? (float)g_agc_dev.width / (float)g_agc_dev.height : 16.0f / 9.0f;
-    s.flat = s_vr.flat_k;
+    s.flat = hall ? s_vr.flat_k + (1.0f - s_vr.flat_k) * e : s_vr.flat_k;
     s.width = s.r * 2.0f * s.half_w + (2.0f * s.r * tanf(s.half_w) - s.r * 2.0f * s.half_w) * s.flat;
     s.h = s.width / aspect;
     /* the menus just under eye height, over a floor; a film at eye height in a
      * dark room with no floor, the ambilight the same all around it */
-    const float y_home = -0.20f, y_film = 0.05f;   /* the menus ~4 degrees under eye height */   /* a film: centred in a room with no floor */
+    const float y_home = -0.20f, y_film = hall ? s_vr.hall.high : 0.05f;   /* the menus ~4 degrees under eye height */   /* a film: centred in a room with no floor */
     s.yc = y_home + (y_film - y_home) * e;
     return s;
 }
@@ -5255,6 +5258,176 @@ static void vr_sample_ambilight(void)
     }
 }
 
+/* ---- Jelly5-IPTV, JELLY5_HALL_V1: a place of the app's own round the viewer ----------------------------
+ * The app is called for each eye, between the engine's own passes, and draws into what it is given here:
+ * corners already where the eye sees them, through the UI pipeline as every other mesh of the headset. */
+static struct {
+    uint64_t cons;               /* 0: not within a call */
+    uint64_t vtx, idx;           /* what was given out last */
+    uint32_t dots, corners;
+    int bound;
+} s_hall_pass;
+
+void evo_agc_vr_set_hall(const evo_agc_vr_hall_t *hall)
+{
+    if (hall && hall->draw && hall->far > 0.5f)
+        s_vr.hall = *hall;
+    else
+        memset(&s_vr.hall, 0, sizeof s_vr.hall);
+}
+
+void evo_agc_vr_film_light(float side[4][3])
+{
+    memcpy(side, s_vr.side, sizeof s_vr.side);
+}
+
+float evo_agc_vr_film_cut(void)
+{
+    return s_vr.crop_t + s_vr.crop_b;
+}
+
+int evo_agc_vr_hall_room(uint32_t dots, uint32_t corners, evo_agc_vr_dot_t **v, uint16_t **i)
+{
+    _Static_assert(sizeof(evo_agc_vr_dot_t) == sizeof(vr_vertex_t), "the same corner under two names");
+    evo_agc_transient_ring_t *ring = &g_agc_dev.transient_ring;
+    const uint32_t slot = g_agc_dev.current_slot;
+    evo_agc_transient_slice_t vs, is;
+    if (!s_hall_pass.cons || !dots || dots > 65535u || corners < 3u)
+        return -1;
+    if (evo_agc_transient_ring_alloc(ring, slot, (size_t)dots * sizeof(vr_vertex_t), 256, &vs) != EVO_AGC_TRANSIENT_OK ||
+        evo_agc_transient_ring_alloc(ring, slot, (size_t)corners * 2u, 256, &is) != EVO_AGC_TRANSIENT_OK) {
+        g_agc_dev.ring_alloc_fail++;
+        return -1;
+    }
+    s_hall_pass.vtx = vs.gpu_addr, s_hall_pass.idx = is.gpu_addr;
+    s_hall_pass.dots = dots, s_hall_pass.corners = corners;
+    *v = (evo_agc_vr_dot_t *)vs.cpu;
+    *i = (uint16_t *)is.cpu;
+    return 0;
+}
+
+void evo_agc_vr_hall_put(uint32_t dots, uint32_t corners, const uint32_t tsharp[8], int smooth)
+{
+    SceAgcCommandBuffer *cb = &g_agc_dev.current_cb;
+    evo_agc_transient_ring_t *ring = &g_agc_dev.transient_ring;
+    const uint32_t slot = g_agc_dev.current_slot;
+    const evo_agc_user_data_layout_t ud = evo_agc_runtime_get_user_data_layout(EVO_AGC_PIPE_UI);
+    if (!s_hall_pass.cons || !s_hall_pass.vtx || !dots || dots > s_hall_pass.dots || corners < 3u || corners > s_hall_pass.corners)
+        return;
+    evo_agc_transient_slice_t vsh, tx;
+    if (evo_agc_transient_ring_alloc(ring, slot, 16, 16, &vsh) != EVO_AGC_TRANSIENT_OK ||
+        evo_agc_transient_ring_alloc(ring, slot, 48, 16, &tx) != EVO_AGC_TRANSIENT_OK) {
+        g_agc_dev.ring_alloc_fail++;
+        return;
+    }
+    evo_agc_build_vsharp((uint32_t *)vsh.cpu, s_hall_pass.vtx, sizeof(vr_vertex_t), dots);
+    memcpy(tx.cpu, tsharp, 32);
+    evo_agc_build_ssharp((uint32_t *)tx.cpu + 8, 1 /* clamp */, smooth ? 1 : 0);
+    if (!s_hall_pass.bound) {
+        g_agc_dev.bound_pipeline = -1;
+        evo_agc_runtime_bind_pipeline(EVO_AGC_PIPE_UI);
+        evo_agc_runtime_set_blend(EVO_AGC_BLEND_PREMULTIPLIED);
+        s_hall_pass.bound = 1;
+    }
+    uint32_t vs_user[16] = {0}, ps_user[16] = {0};
+    vs_user[ud.vs_const_table_dword] = (uint32_t)s_hall_pass.cons;
+    vs_user[ud.vs_vertex_table_dword] = (uint32_t)vsh.gpu_addr;
+    evo_agc_writer_set_user_data_gs(cb, vs_user, ud.vs_count);
+    ps_user[ud.ps_texture_table_dword] = (uint32_t)tx.gpu_addr;
+    evo_agc_writer_set_user_data_ps(cb, ps_user, ud.ps_count);
+    evo_agc_writer_draw_index(cb, corners, (const uint16_t *)(uintptr_t)s_hall_pass.idx);
+    s_hall_pass.vtx = s_hall_pass.idx = 0;
+}
+
+/* The app's turn, for one eye. */
+static void vr_hall_call(const float c[3][3], const float *t, int eye, int when, uint64_t cons_gpu)
+{
+    evo_agc_vr_eye_t e;
+    e.which = eye;
+    memcpy(e.row, c, sizeof e.row);
+    vr_eye_pos(c, eye, e.at);
+    memcpy(e.tan, t, sizeof e.tan);
+    e.each = (float)s_vr.eye_w / (t[0] + t[1]) * (VR_PI / 180.0f);
+    memset(&s_hall_pass, 0, sizeof s_hall_pass);
+    s_hall_pass.cons = cons_gpu;
+    s_vr.hall.draw(&e, when);
+    s_hall_pass.cons = 0;
+    g_agc_dev.bound_pipeline = -1;   /* (the passes after bind theirs) */
+}
+
+/* A picture on the hall's screen, for the menus: the page's background, and what a page of objects has
+ * far behind it (its art, wider than the page: it is cut to the screen). Its middle and its edges lie
+ * where they lie on the page: `over` of it is past each edge. */
+static void vr_hall_point(const float c[3][3], const float *t, const float ep[3], float u, float v, vr_vertex_t *o, int *ok)
+{
+    const evo_agc_vr_hall_t *h = &s_vr.hall;
+    const float half = h->far * tanf(h->half), aspect = 16.0f / 9.0f;
+    u = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;
+    v = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+    const float w[3] = {(2.0f * u - 1.0f) * half - ep[0], h->high + (0.5f - v) * 2.0f * half / aspect - ep[1], -h->far - ep[2]};
+    *ok = vr_to_ndc(c, t, w, &o->x, &o->y);
+}
+
+static int vr_hall_screen(const float c[3][3], const float *t, int eye, const uint32_t *world_t, uint64_t cons_gpu)
+{
+    float ep[3];
+    vr_eye_pos(c, eye, ep);
+    memset(&s_hall_pass, 0, sizeof s_hall_pass);
+    s_hall_pass.cons = cons_gpu;
+    evo_agc_vr_dot_t *vo;
+    uint16_t *ix;
+    if (world_t && s_vr.world_k > 0.005f) {
+        enum { NX = 25, NY = 15 };
+        if (evo_agc_vr_hall_room(NX * NY, (NX - 1) * (NY - 1) * 6, &vo, &ix) != 0)
+            return -1;
+        int ok[NX * NY];
+        uint32_t n = 0;
+        const uint32_t col = vr_rgba(s_vr.world_k, s_vr.world_k, s_vr.world_k, s_vr.world_k);
+        for (int j = 0; j < NY; j++)
+            for (int i = 0; i < NX; i++) {
+                vr_vertex_t o = {0, 0, col, (float)i / (NX - 1), (float)j / (NY - 1)};
+                vr_hall_point(c, t, ep, o.u, o.v, &o, &ok[j * NX + i]);
+                memcpy(&vo[j * NX + i], &o, sizeof o);
+            }
+        for (int j = 0; j + 1 < NY; j++)
+            for (int i = 0; i + 1 < NX; i++) {
+                const int a = j * NX + i;
+                if (ok[a] && ok[a + 1] && ok[a + NX] && ok[a + NX + 1]) {
+                    const int q[6] = {a, a + 1, a + NX, a + 1, a + NX + 1, a + NX};
+                    for (int k = 0; k < 6; k++)
+                        ix[n++] = (uint16_t)q[k];
+                }
+            }
+        evo_agc_vr_hall_put(NX * NY, n, world_t, 1);
+    }
+    const float over = 0.0625f;   /* the canvas is 3/4 of the panel, and the art half as large again */
+    for (uint32_t k = 0; k < s_scene_nc; k++) {
+        const vr_scmd_t *cm = &s_scene_c[k];
+        if (cm->depth > -1.0f || !cm->nv || cm->ni < 3u)
+            continue;
+        if (evo_agc_vr_hall_room(cm->nv, cm->ni, &vo, &ix) != 0)
+            return -1;
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < cm->nv; i++) {
+            const evo_agc_vr_svtx_t *sv = &s_scene_v[cm->first_v + i];
+            vr_vertex_t o = {0, 0, sv->rgba, sv->u, sv->v};
+            int ok;
+            vr_hall_point(c, t, ep, (sv->x + over) / (1.0f + 2.0f * over), (sv->y + over) / (1.0f + 2.0f * over), &o, &ok);
+            s_scene_ok[cm->first_v + i] = (uint8_t)ok;
+            memcpy(&vo[i], &o, sizeof o);
+        }
+        for (uint32_t i = 0; i + 3 <= cm->ni; i += 3) {
+            const uint32_t a = s_scene_i[cm->first_i + i], b = s_scene_i[cm->first_i + i + 1], d = s_scene_i[cm->first_i + i + 2];
+            if (a < cm->nv && b < cm->nv && d < cm->nv && s_scene_ok[cm->first_v + a] && s_scene_ok[cm->first_v + b] && s_scene_ok[cm->first_v + d])
+                ix[n++] = (uint16_t)a, ix[n++] = (uint16_t)b, ix[n++] = (uint16_t)d;
+        }
+        evo_agc_vr_hall_put(cm->nv, n, cm->tsharp, cm->bilinear);
+    }
+    s_hall_pass.cons = 0;
+    g_agc_dev.bound_pipeline = -1;
+    return 0;
+}
+
 /* The same on the GPU (vr_scene.pipe): the vertices once a frame, as they
  * are (panel points), for both eyes; per draw only its constants - the eye,
  * its view, the lens and the draw's depth. Perspective-correct, clipped at the
@@ -5291,7 +5464,7 @@ static int vr_scene_draw_gpu(const float c[3][3], const float *t, int eye, const
     uint32_t vs_user[16] = {0};
     for (uint32_t k = 0; k < s_scene_nc; k++) {
         const vr_scmd_t *cm = &s_scene_c[k];
-        if (!cm->ni)
+        if (!cm->ni || (s_vr.hall.draw && cm->depth < -1.0f))
             continue;
         evo_agc_transient_slice_t cons, cons_d, vw, is, tx;
         if (evo_agc_transient_ring_alloc(ring, slot, 96, 16, &cons) != EVO_AGC_TRANSIENT_OK ||
@@ -5401,6 +5574,8 @@ static int vr_scene_draw(const float c[3][3], const float *t, int eye, const vr_
     vs_user[ud.vs_const_table_dword] = (uint32_t)cons_gpu;
     for (uint32_t k = 0; k < s_scene_nc; k++) {
         const vr_scmd_t *cm = &s_scene_c[k];
+        if (s_vr.hall.draw && cm->depth < -1.0f)
+            continue;
         evo_agc_transient_slice_t is, tx, vw;
         if (evo_agc_transient_ring_alloc(ring, slot, cm->ni * 2u + 2u, 16, &is) != EVO_AGC_TRANSIENT_OK ||
             evo_agc_transient_ring_alloc(ring, slot, 48, 16, &tx) != EVO_AGC_TRANSIENT_OK ||
@@ -5594,7 +5769,8 @@ static int vr_project(void)
     }
     vr_screen_t scr_film = scr;
     scr_film.h *= 1.0f - s_vr.crop_t - s_vr.crop_b;
-    vr_wall_colours(&scr_film);
+    if (!s_vr.hall.draw)
+        vr_wall_colours(&scr_film);
     const vr_screen_t *cur_scr = &scr;   /* the screen VR_DRAW builds meshes for */
 
     SceAgcCommandBuffer *cb = &g_agc_dev.current_cb;
@@ -5803,14 +5979,28 @@ static int vr_project(void)
         float c[3][3];
         vr_rows(v->q[eye], c);
         const float *t = v->tan[eye];
-        VR_DRAW(VR_MESH_ROOM, VR_GRID_W, VR_GRID_H, c, t, eye, EVO_AGC_BLEND_NONE, tex_w.gpu_addr);
-        if (world && s_vr.dome_k <= 0.995f)   /* the menus: the art's world far behind */
+        const int hall = s_vr.hall.draw && s_vr.dome_k <= 0.995f, hall_film = hall && s_vr.k >= 0.5f;
+        if (hall)
+            VR_DRAW(VR_MESH_CLEAR, 2, 2, ident, unit_t, eye, EVO_AGC_BLEND_NONE, tex_w.gpu_addr);
+        else
+            VR_DRAW(VR_MESH_ROOM, VR_GRID_W, VR_GRID_H, c, t, eye, EVO_AGC_BLEND_NONE, tex_w.gpu_addr);
+        /* JELLY5_HALL_V1: a place of the app's own instead: what is behind its screen; what the page has as
+         * its background, on that screen; and before the page all that is between. A film: that comes last */
+        if (hall) {
+            vr_hall_call(c, t, eye, EVO_AGC_VR_FAR, cons_d.gpu_addr);
+            if (!hall_film) {
+                if (vr_hall_screen(c, t, eye, world ? (const uint32_t *)tex_o.cpu : NULL, cons_d.gpu_addr) != 0)
+                    return -1;
+                vr_hall_call(c, t, eye, EVO_AGC_VR_NEAR, cons_d.gpu_addr);
+            }
+        }
+        if (world && !hall && s_vr.dome_k <= 0.995f)   /* the menus: the art's world far behind */
             VR_DRAW(VR_MESH_WORLD, 51, 31, c, t, eye, EVO_AGC_BLEND_PREMULTIPLIED, tex_o.gpu_addr);
         if (s_scene_nc && s_vr.k < 0.6f && vr_scene_draw(c, t, eye, &scr, cons_d.gpu_addr) != 0)
             return -1;   /* a VR screen's own objects, under the canvas's (its menus, the bar) */
         if (s_vr.dome_k <= 0.995f) {   /* the screen in its room (not under a whole sphere) */
             cur_scr = &scr_film;
-            if (s_vr.cinema || (s_vr.world_k < 0.5f && !VR_ROOM_FRAME))   /* the menus' world (or a VR screen's room) takes the wall's place */
+            if (!hall && (s_vr.cinema || (s_vr.world_k < 0.5f && !VR_ROOM_FRAME)))   /* the menus' world (or a VR screen's room) takes the wall's place */
                 VR_DRAW(VR_MESH_WALL, 73, 37, c, t, eye, EVO_AGC_BLEND_PREMULTIPLIED, tex_l.gpu_addr);
             /* (no frame round a film: its picture's own edge, smoothed) */
             /* a VR room frame has nothing on the canvas: no passes over it */
@@ -5845,6 +6035,8 @@ static int vr_project(void)
                     }
                 }
         }
+        if (hall_film)
+            vr_hall_call(c, t, eye, EVO_AGC_VR_NEAR, cons_d.gpu_addr);
         if (s_vr.dome_k > 0.005f)   /* a 180 / 360 sphere, or one fading in or out */
             VR_DRAW(VR_MESH_DOME, 181, 91, c, t, eye, EVO_AGC_BLEND_PREMULTIPLIED, picture);
         if (split_ui) {   /* the menus alone, over everything, the same for both eyes */
@@ -5860,6 +6052,8 @@ static int vr_project(void)
             cur_scr = &scr;
             s_vr.no_split = 0;
         }
+        if (hall)
+            vr_hall_call(c, t, eye, EVO_AGC_VR_OVER, cons_d.gpu_addr);
     }
     s_vr.no_split = 0;
     s_vr.focus_have = 0;

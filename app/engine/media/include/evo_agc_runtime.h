@@ -430,6 +430,35 @@ void evo_agc_vr_clear_page(void);
  * around them. 1 when cleared (the caller leaves out its scrims). */
 int  evo_agc_vr_capture_world(void);
 
+/* Jelly5-IPTV, JELLY5_HALL_V1: a place of the app's own round the viewer, in the dim room's stead
+ * (ui/hall.cpp). It is drawn for one eye after the other while a headset frame is, on the render thread.
+ * Everything is in the room's metres from the middle: to the right, up, behind. */
+typedef struct evo_agc_vr_eye {
+    int   which;          /* 0 the left one, 1 the right */
+    float row[3][3];      /* its own ways in the room: to its right, up, behind it */
+    float at[3];          /* where it is */
+    float tan[4];         /* how far it sees to the left, right, up and down (tangents) */
+    float each;           /* its pixels to a degree, straight ahead */
+} evo_agc_vr_eye_t;
+/* A corner as the eye sees it: x, y from -1 to 1 (up), its colour premultiplied, its place in the picture. */
+typedef struct evo_agc_vr_dot { float x, y; uint32_t rgba; float u, v; } evo_agc_vr_dot_t;
+enum { EVO_AGC_VR_FAR, EVO_AGC_VR_NEAR, EVO_AGC_VR_OVER };
+typedef struct evo_agc_vr_hall {
+    /* FAR: what is behind the screen; NEAR: what is before it, under the menus; OVER: over them. */
+    void (*draw)(const evo_agc_vr_eye_t *eye, int when);
+    float far, half, high;       /* its screen: so far ahead, half as wide as that (radians), its middle so high */
+} evo_agc_vr_hall_t;
+/* NULL: the dim room again. It is copied. */
+void evo_agc_vr_set_hall(const evo_agc_vr_hall_t *hall);
+/* Within draw(): room for so many corners and three times as many triangles' corners (at most 65535 of
+ * the first), and then what was written there drawn, seen through that picture. 0 when there is room. */
+int  evo_agc_vr_hall_room(uint32_t dots, uint32_t corners, evo_agc_vr_dot_t **v, uint16_t **i);
+void evo_agc_vr_hall_put(uint32_t dots, uint32_t corners, const uint32_t tsharp[8], int smooth);
+/* What the picture on the screen throws out at its top, bottom, left and right: red, green, blue, 0..1. */
+void evo_agc_vr_film_light(float side[4][3]);
+/* How much of that screen's height a film leaves free, over and under it alike: 0, or its black bars'. */
+float evo_agc_vr_film_cut(void);
+
 
 #ifdef __cplusplus
 }
