@@ -42,7 +42,11 @@ static Mesh s_mesh;
 static float s_size = 1;
 float scale() { return s_size; }
 Rect canvas() { return {0, 0, W, H}; }
+static float s_margin;                  /* (in the headset the canvas is larger than the page) */
+float margin_x() { return s_margin; }
+float margin_y() { return s_margin * 9 / 16; }
 bool vr_scene() { return false; }
+bool vr_world() { return false; }
 static void box(const Rect &r, float radius)
 {
     CHECK(fine(r.x, r.y) && fine(r.x + r.w, r.y + r.h) && radius >= 0);
@@ -54,16 +58,32 @@ void fill_hgradient(const Rect &r, uint32_t, uint32_t, float radius) { box(r, ra
 void image(const Rect &r, const Texture *, float, float radius, bool) { box(r, radius); }
 void rim(const Rect &r, float radius, float) { box(r, radius); }
 void shadow(const Rect &r, float radius, float, float, float) { box(r, radius); }
+/* (and what goes into a Drawing of somebody's is drawn there) */
+static Drawing *s_into;
+void draw_into(Drawing *d) { s_into = d; }
+struct Aside {
+    Drawing *const d = s_into;
+    Aside() { s_into = nullptr; }
+    ~Aside() { s_into = d; }
+};
 void stroke(const Point *p, int n, float width, uint32_t from, uint32_t to, bool closed, bool soft)
 {
+    if (s_into) {
+        const Aside a;
+        return a.d->stroke(p, n, width, from, to, closed, soft);
+    }
     CHECK(n >= 2 && n <= kMeshPoints && width > 0);
     for (int i = 0; i < n; i++)
         CHECK(fine(p[i].x, p[i].y));
     mesh_stroke(s_mesh, p, n, closed, soft ? width / 2 : width, soft ? width / 2 : 0.55f, from, to);
     s_draws++;
 }
-void line(const Inked *p, int n, bool, bool)
+void line(const Inked *p, int n, bool closed, bool soft)
 {
+    if (s_into) {
+        const Aside a;
+        return a.d->line(p, n, closed, soft);
+    }
     CHECK(n >= 2 && n <= kMeshPoints);
     for (int i = 0; i < n; i++)
         CHECK(fine(p[i].x, p[i].y) && std::isfinite(p[i].width) && p[i].width >= 0);
@@ -71,19 +91,31 @@ void line(const Inked *p, int n, bool, bool)
 }
 void shape(const Point *p, int n, Point centre, uint32_t top, uint32_t bottom)
 {
+    if (s_into) {
+        const Aside a;
+        return a.d->shape(p, n, centre, top, bottom);
+    }
     CHECK(n >= 3 && n <= kMeshPoints && fine(centre.x, centre.y));
     for (int i = 0; i < n; i++)
         CHECK(fine(p[i].x, p[i].y));
     mesh_shape(s_mesh, p, n, centre, 0.55f, top, bottom);
     s_draws++;
 }
-void glow(Point centre, float rx, float ry, uint32_t)
+void glow(Point centre, float rx, float ry, uint32_t color)
 {
+    if (s_into) {
+        const Aside a;
+        return a.d->glow(centre, rx, ry, color);
+    }
     CHECK(rx > 0 && ry > 0 && fine(centre.x, centre.y));
     s_draws++;
 }
 void surface(const Tinted *p, int n, const uint16_t *t, int ni)
 {
+    if (s_into) {
+        const Aside a;
+        return a.d->surface(p, n, t, ni);
+    }
     CHECK(n > 0 && n <= 2048 && ni > 0 && ni % 3 == 0);
     for (int i = 0; i < n; i++)
         CHECK(fine(p[i].x, p[i].y));
@@ -160,6 +192,7 @@ static void more(std::vector<Drawing::Vertex> &v, std::vector<uint16_t> &t, floa
     CHECK(v.size() <= 65535);
     s_most = std::max(s_most, (long)v.size());
 }
+void Drawing::stroke(const Point *p, int n, float w, uint32_t a, uint32_t b, bool closed, bool soft) { gfx::stroke(p, n, w, a, b, closed, soft), more(m_v, m_i, m_scale, 4 * n, 18 * n); }
 void Drawing::line(const Inked *p, int n, bool closed, bool soft) { gfx::line(p, n, closed, soft), more(m_v, m_i, m_scale, 4 * n, 18 * n); }
 void Drawing::shape(const Point *p, int n, Point c, uint32_t a, uint32_t b) { gfx::shape(p, n, c, a, b), more(m_v, m_i, m_scale, 2 * n + 1, 9 * n); }
 void Drawing::below(const Point *p, int n, float foot, uint32_t, uint32_t)
@@ -169,7 +202,7 @@ void Drawing::below(const Point *p, int n, float foot, uint32_t, uint32_t)
         CHECK(fine(p[i].x, p[i].y) && (i == 0 || p[i].x >= p[i - 1].x));
     more(m_v, m_i, m_scale, 3 * n, 12 * n);
 }
-void Drawing::glow(Point c, float rx, float ry, uint32_t col) { gfx::glow(c, rx, ry, col), more(m_v, m_i, m_scale, 33, 160); }
+void Drawing::glow(Point c, float rx, float ry, uint32_t col) { gfx::glow(c, rx, ry, col), more(m_v, m_i, m_scale, 33, 144); }
 void Drawing::surface(const Tinted *p, int n, const uint16_t *t, int ni) { gfx::surface(p, n, t, ni), more(m_v, m_i, m_scale, n, ni); }
 void Drawing::draw(float dx, float dy, float a) const
 {
@@ -215,8 +248,11 @@ ui_asset ui_asset_cinema(int which)
     CHECK(which >= 0 && which <= 5);
     return {&k[which], 1};
 }
+static int (*s_decode)(const uint8_t *data, size_t size, int max_w, int max_h, ui_image *out);     /* a test's own, if it has one */
 int ui_image_decode(const uint8_t *data, size_t size, int max_w, int max_h, ui_image *out)
 {
+    if (s_decode && size > 1)
+        return s_decode(data, size, max_w, max_h, out);
     CHECK(data && size == 1 && max_w > 0 && max_h > 0 && out);
     if (!s_pictures)
         return -1;

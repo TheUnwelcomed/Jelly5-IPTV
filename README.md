@@ -58,6 +58,7 @@ Jelly5 0.9.0 (2026-11-29) plus changes to the player and its media engine, the o
 | `JELLY5_WAITING_V1` | While a channel or a film is on its way there is something to see, in the theme's own way: a velvet curtain with the channel's logo, an old set that is tuned in, a light that comes up out of the dark. The picture never waits for it. | New here. |
 | `JELLY5_SOUND_V1` | Music in the menus that nobody has written: the jellyfish play it, each its own note, never the same twice; and soft sounds for what you do. Both can be turned down or off, and both are silent as soon as something plays. | New here. |
 | `JELLY5_ADRIFT_V1` | Left alone for five minutes, a page lets go of its pictures, and the jellyfish comes up among them with its console: something else on each tab (a golden one in Movies, whose tentacles are strips of tickets that it prints with your films, shows and channels; old televisions in Live TV), and a small game in Settings that anybody may play. Between those come evenings of their own (`JELLY5_EVENING_V1`): lanterns, a race, northern lights, a hundred tiny ones that spell a name. It takes the screensaver's place. | New here. |
+| `JELLY5_HALL_V1` | PS VR2: a seat of your own in the cinema of Atlantis. The hall is all round you and has depth: lean, and you look round a column. Your channel or film is on its great screen, and its light falls on the marble; the jellyfish live there with you, come to be looked at, sit down beside you and watch along. The menus float before the screen, which shows the title you are on. *Settings → Cinema in PS VR2* has the dark room as well. | The headset had a dark room with a screen in it. |
 | `JELLY5_AVDIAG_V1` | Opt-in diagnostic build (`JELLY5_AVDIAG=1 scripts/build.sh`): the engine's log on the console at `/data/evoplayer/jelly5-diag.log`, every 5 s with the console's clock, both media clocks and the offset between them as the player reads it, the late skips so far, and every starvation. Settings has a *Diagnostikk* section in this build: the log on or off (on at first), the late-picture skip as live TV only (as without the switch), all playback, or off, for an A/B test without a second install, a mark to put in the log, and the log emptied. Channel opens and stops are logged with their LiveStreamId and the console's clock, to put the log next to the IPTV stack's. | Not for a release build: the file grows while the app runs (~100 KB an hour). It is how the clock problems above were read from the player's side. |
 
 ### Already in Jelly5
@@ -121,8 +122,12 @@ The same work fixed what the server sends, in that stack and not in this app: ti
 - *Watch together* (Jellyfin SyncPlay) and remote control from other Jellyfin or Emby apps
 
 **PS VR2**
-- Hold R3, or just put the headset on, and Jelly5 moves into the PS VR2: the menus become a room around you, with the title's art on the far wall, rows curving past your shoulders and the focused card lifting toward you
-- Films on a big curved screen in a dark room lit by the picture's edges, black bars cut away; 3D (side by side, over and under), 180° and 360° films, and the screen's size and curve in a VR format panel (L3)
+
+<img src="docs/media/atlantis-vr.webp" alt="Home in the PS VR2: the page floats before the great screen of a sunken Greek cinema, red velvet and gold around it" width="100%">
+
+- Hold R3, or just put the headset on, and Jelly5 moves into the PS VR2: you sit in the sunken cinema of Atlantis among the jellyfish that live there, with the title you are on up on its screen, and the menus' rows curving past your shoulders. L3 puts the page aside, and ✕ or the touchpad feeds them
+- Films and channels on that screen, 15 metres wide, their light on everything around you, velvet drawn in to the picture's own shape; or on a big curved screen in a dark room lit by the picture's edges (*Settings → Cinema in PS VR2*)
+- 3D (side by side, over and under), 180° and 360° films, and the dark room's screen, its size and curve, in a VR format panel (L3)
 - Spatial sound: stereo and 5.1/7.1 as speakers fixed around the screen, so the sound stays put when you turn your head
 - The PS VR2 Sense controllers work like a DualSense; take the headset off and Jelly5 is back on the TV
 
@@ -180,7 +185,7 @@ Close Jelly5 and delete `/data/homebrew/PPSA99505`. Its accounts, settings and i
 | □ | Sort and filter (libraries); favourite channel (guide) | Audio and subtitles |
 | Options | Options for the selected title | The controls |
 | Touchpad | *Now playing*, while music plays | The controls |
-| L3 | | Playback info (PS VR2: the VR format panel) |
+| L3 | PS VR2, in Atlantis: put the page aside, and it comes back | Playback info (PS VR2: the VR format panel) |
 | R3 | Hold: into or out of PS VR2; tap: face the screen again | The same |
 
 With HDMI Device Link on the PS5 and CEC on the TV, the TV remote works too: OK is ✕ and Back is ○.

@@ -58,6 +58,17 @@ float draw_pad_hints(float x, float y, const std::vector<PadHint> &hints, int, f
 }
 } // namespace ui
 
+/* PS VR2: he sits in Atlantis, or he does not. */
+static bool s_hall;
+namespace ui {
+namespace hall {
+bool on() { return s_hall; }
+void frame(float dt, bool, bool, float, bool) { CHECK(dt >= 0 && dt <= 0.1f); }
+} // namespace hall
+} // namespace ui
+extern "C" int jelly5_vr_active(void) { return s_hall; }
+extern "C" void jelly5_vr_begin_frame(void) {}
+
 using ui::Adrift;
 
 /* a guide with three channels: the first with a picture of what is on, the last one with nothing at all */
@@ -375,6 +386,10 @@ int main(int argc, char **)
     for (int kind = 0; kind < ui::theme::Kinds; kind++)
         for (const bool there : {true, false})
             s_pictures = there, waits(kind);
+    s_hall = true;                      /* and in the headset: on the big screen, and where the film is to be */
+    for (const float margin : {320.f, 0.f})
+        gfx::s_margin = margin, waits(ui::theme::Reef);
+    s_hall = false, gfx::s_margin = 0;
     std::printf("waiting: %ld frames of its own\n", gfx::s_frames);
     if (s_failed) {
         std::printf("adrift: %d failure(s)\n", s_failed);

@@ -108,7 +108,7 @@ else
     echo "  compilers: $HOST_CC, $HOST_CXX$( (( SANITIZED )) || echo ' - without ASan/UBSan: this host lacks their runtime')"
     (( SANITIZED )) || note "the host tests ran without ASan/UBSan (this host's compilers lack the runtime)"
     # name:arguments - every host test that needs neither a server nor the console
-    TESTS=(adrift: avcsps: fileio: fresh: friends: home_sections: indexers: input: jelly: keephttp: lateskip: letters: livecushion: liveoutage:
+    TESTS=(adrift: avcsps: fileio: fresh: friends: hall: home_sections: indexers: input: jelly: keephttp: lateskip: letters: livecushion: liveoutage:
            pace: rangeio: remuxauto: "routes:$BASE_0_9_0" sound: subsymbols: theme: transcodewhy: vdecroom:)
     export JELLY5_TEST_OBJECTS="$TMP/objects"   # what the four of the places behind the pages all need is compiled once
     for t in "${TESTS[@]}"; do
@@ -362,5 +362,6 @@ What only the console can show (IPTV-PATCHES.md has each test's steps and what a
     indexers, under the keyboard in Search (test 14).
   - Settings, Theme: the six of them, the change from day to night, and each scene of When nobody is
     there (Themes and pages left alone). A film's own colours are untouched.
+  - The PS VR2: the seat in Atlantis (its own list of six), menus, a channel and a wide film there.
 Then send /data/evoplayer/jelly5-diag.log.
 EOF

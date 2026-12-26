@@ -33,7 +33,7 @@ build_test() {
                     "${CC:-cc}" -w "${flags[@]}" -I app/engine/addons/include -c "$f" -o "$o"
                 else
                     "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror "${flags[@]}" -I app/src -I app/src/jf -I app/src/seerr \
-                        -I app/engine/addons/include -I app/engine/include -c "$f" -o "$o"
+                        -I app/engine/addons/include -I app/engine/include -I app/engine/media/include -c "$f" -o "$o"
                 fi
             ) || { rm -f "$o"; touch "$objects/$kind/failed"; } &
             while (( $(jobs -rp | wc -l) >= jobs )); do wait -n || true; done

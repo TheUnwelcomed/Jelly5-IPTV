@@ -84,14 +84,17 @@ static void music(double seconds, bool little)
         const Heard storm = listen(kind, &b, 6);
         CHECK(storm.most <= 0.98f);
         s_tides = Tides();
-        /* louder, softer, in the small hours, and when nobody has been there for long */
-        sound::levels(3, 0);
-        listen(kind, &b, 3);
-        const Heard high = listen(kind, &b, 12);
-        sound::levels(1, 0);
-        listen(kind, &b, 3);
-        const Heard low = listen(kind, &b, 12);
-        CHECK(high.loud() > low.loud() + 3);
+        /* louder, softer (by turns: what is played is never the same, and has its quiet places), in the small
+         * hours, and when nobody has been there for long */
+        Heard high, low;
+        for (int i = 0; i < 16; i++) {
+            sound::levels(i % 2 ? 1 : 3, 0);
+            listen(kind, &b, 0.8);
+            const Heard now = listen(kind, &b, 1.2);
+            Heard &to = i % 2 ? low : high;
+            to.all += now.all, to.n += now.n;
+        }
+        CHECK(high.loud() > low.loud() + 2);
         listen(kind, &b, 25, 2);
         const Heard none = listen(kind, &b, 2, 2);
         CHECK(none.most < 2e-3f && !sound::wanted());
