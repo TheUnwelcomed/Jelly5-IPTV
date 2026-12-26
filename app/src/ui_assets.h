@@ -32,6 +32,10 @@ ui_asset ui_asset_img_wordmark(void);
 /* Jelly5-IPTV, JELLY5_CINEMA_V1: the cinema of Atlantis by its lights (ui/cinema.h), and where its
  * front row is. */
 ui_asset ui_asset_cinema(int which);
+/* Jelly5-IPTV, JELLY5_HALL_V1: the same place from a seat in it, all round (ui/hall.cpp): kind 0 what is
+ * where, 1 its pages with the lamps on, 2 what the screen adds to them, 3 how much of them is filled
+ * (three pages to one). Nothing past the last one. */
+ui_asset ui_asset_hall(int kind, int which);
 
 #ifdef __cplusplus
 }

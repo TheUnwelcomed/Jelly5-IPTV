@@ -84,6 +84,7 @@ enum Mat : uint8_t { Marble, Silver, Ivory, Frieze, Gold, Shell, Velvet, Cloth, 
 struct Tri { V a, e1, e2, na, nb, nc; float uv[6]; Mat m; uint8_t near; int8_t paint; };
 static std::vector<Tri> s_tri;
 static uint8_t s_near = 0;                  /* what is built now is of the row the viewer sits behind */
+static bool s_seat = false;                 /* seen from a seat in the middle of it, all round (seat.cpp) */
 
 /* What is painted, and where on it a place is: from its place on the thing, and in the room. */
 struct Painted { int w = 0, h = 0; std::vector<uint8_t> rgb; };
@@ -767,8 +768,10 @@ static void lights(V at, float size, int kind, int many, Rng &g)
     }
 }
 
-static void city(Rng &g)
+/* A house of the city, there, so wide and high; k: which kind. Its windows look this way (to -z). */
+static void house(V at, float side, float w, float h, float k, int i, Rng &g)
 {
+    const float x = at.x, y = at.y, z = at.z;
     const auto windows = [&](V at, float w, float h, int cols, int rows, float some) {
         for (int j = 0; j < rows; j++)
             for (int i = 0; i < cols; i++)
@@ -787,6 +790,47 @@ static void city(Rng &g)
         tube(Fire, ring, [&](float) { return 0.014f * r + 0.05f; }, 5);
         s_lamp.push_back({at + V{-0.5f * r, 0.5f * r, -1.9f * r}, 2.2f * r * r, 0});
     };
+    if (k < 0.45f) {                /* towers, that step in as they go up */
+        float a = w / 2, at = y;
+        const int steps = 2 + (int)(3 * g());
+        for (int j = 0; j < steps; j++) {
+            const float l = h / (float)steps * (1.2f - 0.12f * (float)j);
+            box(City, {a, l / 2, a}, here({x, at + l / 2, z}));
+            box(City, {a * 1.08f, 0.22f, a * 1.08f}, here({x, at + l, z}));
+            windows({x, at + 0.4f, z - a - 0.06f}, 1.7f * a, l - 1.0f, std::max(3, (int)(a * 2.0f)), std::max(3, (int)(l / 1.15f)), 0.34f);
+            at += l, a *= 0.76f;
+        }
+        if (g() < 0.55f)
+            dome({x, at, z}, a * 1.15f);
+        else
+            lathe(City, {{a * 1.2f, 0}, {0.1f, 1.6f * a + 3}}, 4, [&](V q) { return turned(q, kPi / 4, 0, 0) + V{x, at, z}; });
+    } else if (k < 0.72f) {         /* a round house with columns, and a dome on it */
+        const float r = w * 0.75f, l = 0.42f * h + 2;
+        lathe(City, {{r * 1.2f, 0}, {r * 1.2f, 0.8f}, {r * 0.82f, 0.8f}, {r * 0.82f, l}, {r * 1.12f, l}, {r * 1.12f, l + 0.9f}}, 36, here({x, y, z}));
+        for (int j = 0; j < 14; j++) {
+            const float a = 2 * kPi * (float)j / 14;
+            lathe(City, {{0.35f, 0.8f}, {0.30f, l}}, 8, here({x + 1.03f * r * std::cos(a), y, z + 1.03f * r * std::sin(a)}));
+        }
+        windows({x, y + 1.2f, z - r * 0.84f}, r, l - 1.6f, 7, 2, 0.6f);
+        dome({x, y + l + 0.9f, z}, r);
+    } else if (k < 0.88f) {         /* arches, one after the other */
+        const int many = 4 + (int)(4 * g());
+        for (int j = 0; j < many; j++) {
+            const float x1 = x + side * 4.6f * (float)j, l = 7 + 3 * noise({(float)i, 0, 0});
+            box(City, {0.7f, l / 2, 0.9f}, here({x1, y + l / 2, z}));
+            std::vector<V> p;
+            for (int m = 0; m <= 10; m++)
+                p.push_back({x1 + side * 2.3f - 2.3f * std::cos(kPi * (float)m / 10), y + l + 1.7f * std::sin(kPi * (float)m / 10) - 0.4f, z});
+            if (j + 1 < many)
+                tube(City, p, [](float) { return 0.55f; }, 5), box(City, {2.4f, 0.35f, 0.9f}, here({x1 + side * 2.3f, y + l + 1.9f, z}));
+        }
+    } else {                        /* a needle of stone, with a light at its point */
+        lathe(City, {{1.1f, 0}, {0.75f, h * 0.9f}, {0.05f, h}}, 4, [&](V q) { return turned(q, kPi / 4, 0, 0) + V{x, y, z}; });
+        blob(LitB, {0.35f, 0.5f, 0.35f}, 1, 8, 6, here({x, y + h + 0.5f, z}));
+    }
+}
+static void city(Rng &g)
+{
     for (const float s : {-1.f, 1.f}) {         /* the wall of the citadel, that shone red */
         const auto at = [&](float t, float y) { const float x = mix(16.f, 74.f, t); return V{s * x, y + 1.2f * std::sin(t * 7) * 0.f, 58 - 0.20f * x + 0.8f * std::sin(t * 9)}; };
         sheet(City, 120, 6, [&](float u, float v) { return at(u, -2 + 8.6f * v); }, nullptr, s < 0);
@@ -808,44 +852,7 @@ static void city(Rng &g)
         const float z = 50 + 110 * g(), side = i % 2 ? 1.f : -1.f, x = side * z * mix(0.30f, 0.86f, g()), k = g(), h = (6 + 26 * g() * g()) * (0.75f + z / 170), w = 4 + 6 * g();
         const float y = floor_at(x, z) - 1;
         s_lamp.push_back({{x + (g() - 0.5f) * w, y + 2.5f, z - 0.95f * w - 1}, 26 + 40 * g(), g() < 0.4f ? 0 : 2});      /* (somebody left the street lights on) */
-        if (k < 0.45f) {                /* towers, that step in as they go up */
-            float a = w / 2, at = y;
-            const int steps = 2 + (int)(3 * g());
-            for (int j = 0; j < steps; j++) {
-                const float l = h / (float)steps * (1.2f - 0.12f * (float)j);
-                box(City, {a, l / 2, a}, here({x, at + l / 2, z}));
-                box(City, {a * 1.08f, 0.22f, a * 1.08f}, here({x, at + l, z}));
-                windows({x, at + 0.4f, z - a - 0.06f}, 1.7f * a, l - 1.0f, std::max(3, (int)(a * 2.0f)), std::max(3, (int)(l / 1.15f)), 0.34f);
-                at += l, a *= 0.76f;
-            }
-            if (g() < 0.55f)
-                dome({x, at, z}, a * 1.15f);
-            else
-                lathe(City, {{a * 1.2f, 0}, {0.1f, 1.6f * a + 3}}, 4, [&](V q) { return turned(q, kPi / 4, 0, 0) + V{x, at, z}; });
-        } else if (k < 0.72f) {         /* a round house with columns, and a dome on it */
-            const float r = w * 0.75f, l = 0.42f * h + 2;
-            lathe(City, {{r * 1.2f, 0}, {r * 1.2f, 0.8f}, {r * 0.82f, 0.8f}, {r * 0.82f, l}, {r * 1.12f, l}, {r * 1.12f, l + 0.9f}}, 36, here({x, y, z}));
-            for (int j = 0; j < 14; j++) {
-                const float a = 2 * kPi * (float)j / 14;
-                lathe(City, {{0.35f, 0.8f}, {0.30f, l}}, 8, here({x + 1.03f * r * std::cos(a), y, z + 1.03f * r * std::sin(a)}));
-            }
-            windows({x, y + 1.2f, z - r * 0.84f}, r, l - 1.6f, 7, 2, 0.6f);
-            dome({x, y + l + 0.9f, z}, r);
-        } else if (k < 0.88f) {         /* arches, one after the other */
-            const int many = 4 + (int)(4 * g());
-            for (int j = 0; j < many; j++) {
-                const float x1 = x + side * 4.6f * (float)j, l = 7 + 3 * noise({(float)i, 0, 0});
-                box(City, {0.7f, l / 2, 0.9f}, here({x1, y + l / 2, z}));
-                std::vector<V> p;
-                for (int m = 0; m <= 10; m++)
-                    p.push_back({x1 + side * 2.3f - 2.3f * std::cos(kPi * (float)m / 10), y + l + 1.7f * std::sin(kPi * (float)m / 10) - 0.4f, z});
-                if (j + 1 < many)
-                    tube(City, p, [](float) { return 0.55f; }, 5), box(City, {2.4f, 0.35f, 0.9f}, here({x1 + side * 2.3f, y + l + 1.9f, z}));
-            }
-        } else {                        /* a needle of stone, with a light at its point */
-            lathe(City, {{1.1f, 0}, {0.75f, h * 0.9f}, {0.05f, h}}, 4, [&](V q) { return turned(q, kPi / 4, 0, 0) + V{x, y, z}; });
-            blob(LitB, {0.35f, 0.5f, 0.35f}, 1, 8, 6, here({x, y + h + 0.5f, z}));
-        }
+        house({x, y, z}, side, w, h, k, i, g);
     }
 }
 
@@ -943,15 +950,83 @@ static void god(V at, float h, bool zeus)
     }
 }
 
+/* One piece of a row of seats: which row, on which side, from which angle on. */
+static void bench(int row, float s, float a0, uint32_t n, Rng &g)
+{
+    const float r0 = 9.4f + 1.18f * (float)row, y = 0.52f * (float)(row + 1), a1 = a0 + 0.100f;
+    const float drop = 0.05f * hash1(n * 11), tip = 0.05f * (hash1(n * 13) - 0.5f);
+    const auto at = [&](float a, float r, float h) { return V{s * r * std::sin(a), h, 3.4f - r * std::cos(a)}; };
+    Mesh o;
+    o.m = Marble;
+    constexpr int na = 9;
+    static const float form[7][2] = {{0.03f, -0.60f}, {0.0f, -0.10f}, {-0.05f, -0.08f}, {-0.05f, -0.015f}, {-0.02f, 0}, {0.72f, 0.0f}, {1.18f, -0.02f}};
+    for (int i = 0; i <= na; i++)
+        for (int j = 0; j < 7; j++) {
+            const float a = mix(a0, a1, (float)i / na), worn = 0.045f * fbm({a * 30 + (float)n, form[j][0] * 3, 4}, 3) * (j > 1 ? 1.f : 0.3f);
+            o.add(at(a, r0 + form[j][0] + worn, y - drop + form[j][1] - worn + tip * ((float)i / na - 0.5f)));
+        }
+    for (int i = 0; i < na; i++)
+        for (int j = 0; j < 6; j++)
+            s > 0 ? o.quad(i * 7 + j, (i + 1) * 7 + j, (i + 1) * 7 + j + 1, i * 7 + j + 1) : o.quad(i * 7 + j, i * 7 + j + 1, (i + 1) * 7 + j + 1, (i + 1) * 7 + j);
+    for (const int i : {0, na})
+        o.quad(i * 7, i * 7 + 1, i * 7 + 5, i * 7 + 6), o.quad(i * 7 + 1, i * 7 + 2, i * 7 + 3, i * 7 + 4);
+    o.done(false);
+    const V top = at((a0 + a1) / 2, r0 + 0.4f, y - drop);
+    const float c = hash1(n * 17);
+    if (c >= 0.25f) {                       /* a cushion */
+        sheet(Velvet, 22, 12, [&](float u, float v) {
+            const float e = 1 - std::pow(std::fabs(2 * u - 1), 9.f), w = kPi * v, z = 0.40f - 0.33f * std::cos(w);
+            return at(mix(a0 + 0.004f, a1 - 0.004f, u), r0 + z, y - drop + 0.015f + 0.135f * std::pow(std::sin(w), 0.45f) * (0.55f + 0.45f * e) - 0.012f * noise({u * 9 + (float)n, v * 5, 3}));
+        }, nullptr, s < 0);
+        std::vector<V> cord;
+        for (int i = 0; i <= 10; i++)
+            cord.push_back(at(mix(a0 + 0.006f, a1 - 0.006f, (float)i / 10), r0 + 0.075f, y - drop + 0.075f));
+        tube(Gold, cord, [](float) { return 0.016f; }, 6);
+    }
+    if (s_seat) {                           /* (from near by: a border on it, and an edge of gold) */
+        s_brush = row % 2 ? Leaves : Key;
+        s_map = [&](float u, float v, V) { return V{mix(a0, a1, u) * r0 / 2.6f, 1 - v, 0}; };
+        sheet(Marble, 10, 2, [&](float u, float v) { return at(mix(a0, a1, u), r0 - 0.062f, y - drop - 0.45f + 0.325f * v + tip * (u - 0.5f)); });
+        s_brush = -1;
+        for (const float down : {0.045f, 0.47f}) {
+            std::vector<V> p;
+            for (int i = 0; i <= 8; i++)
+                p.push_back(at(mix(a0, a1, (float)i / 8), r0 - 0.060f, y - drop - down + tip * ((float)i / 8 - 0.5f)));
+            tube(Gold, p, [](float) { return 0.024f; }, 6);
+        }
+    }
+    if (c < 0.05f)
+        coral((Mat)(CoralA + (int)(3.99f * g())), top, unit({g() - 0.5f, 1.4f, g() - 0.5f}), 0.20f + 0.14f * g(), 0.034f, 4, g);
+    else if (c < 0.09f)
+        fan((Mat)(CoralA + (int)(3.99f * g())), top, 0.55f + 0.5f * g(), 0.9f * (g() - 0.5f), g);
+    else if (c < 0.22f)
+        lights(top, 0.30f + 0.25f * g(), 2 + (int)(3.99f * g()), 6, g);
+    else if (c < 0.25f)
+        sponge((Mat)(CoralA + (int)(3.99f * g())), top, 0.40f + 0.3f * g(), g);
+}
+/* A line of light on the edge of a row, from that angle on. */
+static void row_light(int row, float s, float from)
+{
+    const float r0 = 9.4f + 1.18f * (float)row - 0.055f, y = 0.52f * (float)(row + 1) - 0.09f;
+    std::vector<V> p;
+    for (int i = 0; i <= 8; i++) {
+        const float a = from + 0.175f * (0.9f * (float)i / 8);
+        p.push_back({s * r0 * std::sin(a), y, 3.4f - r0 * std::cos(a)});
+    }
+    fire(p, 0.016f, 0.20f, 5);
+}
+
 static void build()
 {
     Rng g{90210};
     /* the sea bed */
-    sheet(Sand, 560, 460, [&](float u, float v) {
+    if (!s_seat)
+        sheet(Sand, 560, 460, [&](float u, float v) {
         const float z = -13 + 150 * std::pow(v, 1.9f), w = 24 + 1.05f * std::max(0.f, z + 13), x = w * (2 * u - 1);
         return V{x, floor_at(x, z), z};
     }, nullptr, true);
-    sheet(Sand, 6, 4, [&](float u, float v) { return V{mix(-420, 420, u), -1.2f, mix(100, 420, v)}; }, nullptr, true);
+    if (!s_seat)
+        sheet(Sand, 6, 4, [&](float u, float v) { return V{mix(-420, 420, u), -1.2f, mix(100, 420, v)}; }, nullptr, true);
     /* where they danced: a floor of small stones, where the sand has let go of it */
     s_brush = Floor;
     s_map = [](float, float, V p) { return V{0.5f + p.x / 13.2f, 0.5f - (p.z - 3.4f) / 13.2f, 0}; };
@@ -974,59 +1049,16 @@ static void build()
     /* the rows, on both sides round it */
     for (const float s : {-1.f, 1.f})
         for (int row = 0; row < 8; row++) {
-            const float r0 = 9.4f + 1.18f * (float)row, y = 0.52f * (float)(row + 1);
             for (int k = 0; k < 15; k++) {          /* in blocks, no two of them the same */
                 const uint32_t n = (uint32_t)(row * 50 + k + (s > 0 ? 1000 : 0));
-                const float a0 = 0.62f + 0.108f * (float)k + 0.004f, a1 = a0 + 0.100f, gone = hash1(n * 7);
+                const float gone = hash1(n * 7);
                 if ((k == 5 || k == 10) || (s > 0 && k > 10 && gone < 0.28f + 0.10f * (float)(k - 10)) || gone < 0.03f)
                     continue;
-                const float drop = 0.05f * hash1(n * 11), tip = 0.05f * (hash1(n * 13) - 0.5f);
-                const auto at = [&](float a, float r, float h) { return V{s * r * std::sin(a), h, 3.4f - r * std::cos(a)}; };
-                Mesh o;
-                o.m = Marble;
-                constexpr int na = 9;
-                static const float form[7][2] = {{0.03f, -0.60f}, {0.0f, -0.10f}, {-0.05f, -0.08f}, {-0.05f, -0.015f}, {-0.02f, 0}, {0.72f, 0.0f}, {1.18f, -0.02f}};
-                for (int i = 0; i <= na; i++)
-                    for (int j = 0; j < 7; j++) {
-                        const float a = mix(a0, a1, (float)i / na), worn = 0.045f * fbm({a * 30 + (float)n, form[j][0] * 3, 4}, 3) * (j > 1 ? 1.f : 0.3f);
-                        o.add(at(a, r0 + form[j][0] + worn, y - drop + form[j][1] - worn + tip * ((float)i / na - 0.5f)));
-                    }
-                for (int i = 0; i < na; i++)
-                    for (int j = 0; j < 6; j++)
-                        s > 0 ? o.quad(i * 7 + j, (i + 1) * 7 + j, (i + 1) * 7 + j + 1, i * 7 + j + 1) : o.quad(i * 7 + j, i * 7 + j + 1, (i + 1) * 7 + j + 1, (i + 1) * 7 + j);
-                for (const int i : {0, na})
-                    o.quad(i * 7, i * 7 + 1, i * 7 + 5, i * 7 + 6), o.quad(i * 7 + 1, i * 7 + 2, i * 7 + 3, i * 7 + 4);
-                o.done(false);
-                const V top = at((a0 + a1) / 2, r0 + 0.4f, y - drop);
-                const float c = hash1(n * 17);
-                if (c >= 0.25f) {                   /* a cushion */
-                    sheet(Velvet, 22, 12, [&](float u, float v) {
-                        const float e = 1 - std::pow(std::fabs(2 * u - 1), 9.f), w = kPi * v, z = 0.40f - 0.33f * std::cos(w);
-                        return at(mix(a0 + 0.004f, a1 - 0.004f, u), r0 + z, y - drop + 0.015f + 0.135f * std::pow(std::sin(w), 0.45f) * (0.55f + 0.45f * e) - 0.012f * noise({u * 9 + (float)n, v * 5, 3}));
-                    }, nullptr, s < 0);
-                    std::vector<V> cord;
-                    for (int i = 0; i <= 10; i++)
-                        cord.push_back(at(mix(a0 + 0.006f, a1 - 0.006f, (float)i / 10), r0 + 0.075f, y - drop + 0.075f));
-                    tube(Gold, cord, [](float) { return 0.016f; }, 6);
-                }
-                if (c < 0.05f)
-                    coral((Mat)(CoralA + (int)(3.99f * g())), top, unit({g() - 0.5f, 1.4f, g() - 0.5f}), 0.20f + 0.14f * g(), 0.034f, 4, g);
-                else if (c < 0.09f)
-                    fan((Mat)(CoralA + (int)(3.99f * g())), top, 0.55f + 0.5f * g(), 0.9f * (g() - 0.5f), g);
-                else if (c < 0.22f)
-                    lights(top, 0.30f + 0.25f * g(), 2 + (int)(3.99f * g()), 6, g);
-                else if (c < 0.25f)
-                    sponge((Mat)(CoralA + (int)(3.99f * g())), top, 0.40f + 0.3f * g(), g);
+                bench(row, s, 0.62f + 0.108f * (float)k + 0.004f, n, g);
             }
             for (int k = 0; k < 9; k++)             /* a line of light on its edge, as far as it still goes */
-                if (row % 2 == 0 && hash1((uint32_t)(row * 31 + k * 3 + (s > 0 ? 500 : 0))) > 0.22f) {
-                    std::vector<V> p;
-                    for (int i = 0; i <= 8; i++) {
-                        const float a = 0.66f + 0.175f * ((float)k + 0.9f * (float)i / 8);
-                        p.push_back({s * (r0 - 0.055f) * std::sin(a), y - 0.09f, 3.4f - (r0 - 0.055f) * std::cos(a)});
-                    }
-                    fire(p, 0.016f, 0.20f, 5);
-                }
+                if (row % 2 == 0 && hash1((uint32_t)(row * 31 + k * 3 + (s > 0 ? 500 : 0))) > 0.22f)
+                    row_light(row, s, 0.66f + 0.175f * (float)k);
         }
     /* the steps up to it, each with a line of light along its edge */
     for (int i = 0; i < 4; i++) {
@@ -1251,8 +1283,8 @@ static void build()
     }
     /* the one the place was built to please, or his head */
     {
-        const V at{6.35f, 1.02f, 3.0f};
-        const auto put = [&](V q) { return turned(turned(q, 0, -0.40f, 0), kPi + 0.66f, 0, 0.28f) * 1.86f + at; };
+        const V at = s_seat ? V{7.4f, 1.02f, 8.0f} : V{6.35f, 1.02f, 3.0f};
+        const auto put = [&](V q) { return turned(turned(q, 0, -0.40f, 0), kPi + (s_seat ? 0.95f : 0.66f), 0, 0.28f) * 1.86f + at; };
         head(put);
         s_lamp.push_back({put({0.9f, -0.1f, 2.2f}), 1.5f, 1}), s_lamp.push_back({put({-1.3f, 0.5f, 1.5f}), 1.0f, 2});     /* (so that he can be seen) */
         for (int i = 0; i < 5; i++) {
@@ -1265,7 +1297,8 @@ static void build()
         s_mark.push_back({"head", put({0, 1.0f, 0})});
     }
     /* what he held; and a column that lies where it fell */
-    trident([&](V q) { return turned(q, 0.5f, 0.10f, 0.30f) + V{-5.9f, floor_at(-5.9f, 2.6f) - 0.7f, 2.6f}; }, 5.6f, 0.070f, Glow);
+    const float tz = s_seat ? 7.6f : 2.6f, tx = s_seat ? -6.9f : -5.9f;
+    trident([&](V q) { return turned(q, 0.5f, 0.10f, 0.30f) + V{tx, floor_at(tx, tz) - 0.7f, tz}; }, 5.6f, 0.070f, Glow);
     {
         const V at{-8.0f, 0.60f, 6.4f};
         for (int i = 0; i < 3; i++) {
@@ -1287,20 +1320,22 @@ static void build()
         blob(i % 7 == 3 ? Gold : Marble, {q0 * (0.8f + 0.8f * g()), q0 * (0.5f + 0.4f * g()), q0 * (0.8f + 0.5f * g())}, 0.30f, 14, 9, [&](V q) { return turned(q, a, b, c) + V{x, floor_at(x, z) + 0.35f * q0, z}; }, 0.16f, (uint32_t)i);
     }
     vase({-6.6f, floor_at(-6.6f, 9.6f), 9.6f}, 2.15f, 1.9f, 0), vase({6.7f, floor_at(6.7f, 9.6f), 9.6f}, 2.15f, 0.35f, 0), vase({7.9f, floor_at(7.9f, 8.9f) + 0.25f, 8.9f}, 1.15f, 2.4f, 1.45f), vase({-3.0f, floor_at(-3.0f, 9.75f), 9.75f}, 0.85f, 0.5f, 0);
-    for (const float x : {-5.5f, 0.f, 5.5f})     /* (a little light from behind the viewer) */
-        s_lamp.push_back({{x, 6.6f, -13.6f}, 13.f, 1});
-    for (int i = 0; i < 6; i++)                 /* (and colours that play in the shells) */
-        s_lamp.push_back({{1.86f * ((float)i - 2.5f), 1.35f, -8.6f}, 0.75f, 2 + (i * 3 + 1) % 4});
-    /* the best seats: in front, and nearest to the viewer */
-    s_near = 1;
-    for (int i = -3; i <= 3; i++) {
-        const float a = 0.170f * (float)i, z = -6.5f + 0.16f * (float)(i * i);
-        const V at{1.86f * (float)i, 1.02f, z};
-        shell_seat(at, -a, (uint32_t)(i + 9));
-        s_mark.push_back({"seat", at + V{0, 1.18f, -0.42f}});
+    if (!s_seat) {
+        for (const float x : {-5.5f, 0.f, 5.5f})     /* (a little light from behind the viewer) */
+            s_lamp.push_back({{x, 6.6f, -13.6f}, 13.f, 1});
+        for (int i = 0; i < 6; i++)                 /* (and colours that play in the shells) */
+            s_lamp.push_back({{1.86f * ((float)i - 2.5f), 1.35f, -8.6f}, 0.75f, 2 + (i * 3 + 1) % 4});
+        /* the best seats: in front, and nearest to the viewer */
+        s_near = 1;
+        for (int i = -3; i <= 3; i++) {
+            const float a = 0.170f * (float)i, z = -6.5f + 0.16f * (float)(i * i);
+            const V at{1.86f * (float)i, 1.02f, z};
+            shell_seat(at, -a, (uint32_t)(i + 9));
+            s_mark.push_back({"seat", at + V{0, 1.18f, -0.42f}});
+        }
+        s_near = 0;
+        sheet(Marble, 200, 14, [&](float u, float v) { const float x = 9.0f * (2 * u - 1), z = -6.5f + 0.054f * x * x; return v < 0.5f ? V{x, mix(-0.2f, 1.04f - 0.03f * fbm({x, 4, 4}, 3), v * 2), z + 0.75f} : V{x, 1.04f - 0.03f * fbm({x, 4, 4}, 3), z + 0.75f - (v - 0.5f) * 5}; });
     }
-    s_near = 0;
-    sheet(Marble, 200, 14, [&](float u, float v) { const float x = 9.0f * (2 * u - 1), z = -6.5f + 0.054f * x * x; return v < 0.5f ? V{x, mix(-0.2f, 1.04f - 0.03f * fbm({x, 4, 4}, 3), v * 2), z + 0.75f} : V{x, 1.04f - 0.03f * fbm({x, 4, 4}, 3), z + 0.75f - (v - 0.5f) * 5}; });
     /* what grows there */
     for (int i = 0; i < 260; i++) {
         const float x = mix(-15, 15, g()), z = mix(-3.5f, 12, g()), l = std::hypot(x, z - 3.4f), k = g();
@@ -1344,8 +1379,9 @@ static void build()
         }
     }
     city(g);
-    god({27.6f, 4.3f, 33.5f}, 16.8f, true);
-    god({-27.6f, 4.3f, 33.5f}, 16.8f, false);
+    const V stands = s_seat ? V{23.4f, 4.3f, 16.2f} : V{27.6f, 4.3f, 33.5f};
+    god(stands, 16.8f, true);
+    god({-stands.x, stands.y, stands.z}, 16.8f, false);
 }
 
 /* --- what a ray meets -------------------------------------------------------------------------------- */
@@ -1417,7 +1453,8 @@ static void split(int node, int a, int b)
     split(child + 1, m, b);
 }
 struct Hit { float t = 1e9f, u = 0, v = 0; int tri = -1; };
-static bool cast(V o, V d, Hit &h, bool any)
+/* keep(t, w): whether that one, so far away, is there at all for this ray. */
+template <class Keep> static bool cast_if(V o, V d, Hit &h, bool any, const Keep &keep)
 {
     const V k{1 / (std::fabs(d.x) < 1e-9f ? 1e-9f : d.x), 1 / (std::fabs(d.y) < 1e-9f ? 1e-9f : d.y), 1 / (std::fabs(d.z) < 1e-9f ? 1e-9f : d.z)};
     int stack[64], n = 0;
@@ -1446,7 +1483,7 @@ static bool cast(V o, V d, Hit &h, bool any)
                 if (v < 0 || u + v > 1)
                     continue;
                 const float w = dot(t.e2, q) * inv;
-                if (w > 1e-4f && w < h.t) {
+                if (w > 1e-4f && w < h.t && keep(t, w)) {
                     h = {w, u, v, i};
                     if (any)
                         return true;
@@ -1468,6 +1505,7 @@ static bool cast(V o, V d, Hit &h, bool any)
     }
     return h.tri >= 0;
 }
+static bool cast(V o, V d, Hit &h, bool any) { return cast_if(o, d, h, any, [](const Tri &, float) { return true; }); }
 static bool sees(V a, V d, float far)
 {
     Hit h;
@@ -1679,13 +1717,139 @@ static void direct(V p, const V *n, V see, Rng &g, Light &o, bool lamps, float s
     }
 }
 
+/* The surface, far above, from below: bright right over one, where the sky comes in, and moving. */
+static V overhead(V o, V d)
+{
+    if (d.y < 0.05f)
+        return {};
+    const float t = (44 - o.y) / d.y, open = smooth(0.42f, 0.90f, d.y);
+    const V p = o + d * t, k = through(0.75f * t);
+    const float net = gathered(0.55f * p.x, 0.55f * p.z), soft = fbm({p.x * 0.05f, 3, p.z * 0.05f}, 4);
+    return V{0.10f, 0.40f, 0.62f} * k * (open * (0.30f + 0.70f * net) * (0.4f + 1.2f * soft) + 0.05f * smooth(0.05f, 0.45f, d.y));
+}
+
 struct Film {
     int w, h;
     std::vector<V> on[Layers], in[Layers];      /* on what is there (without its colour); in the water before it */
     std::vector<V> color, facing;               /* its colour, seen through that water; and which way it looks */
     std::vector<float> far, canvas, near;
+    void size(int wide, int high)
+    {
+        const size_t n = (size_t)(w = wide) * (size_t)(h = high);
+        for (int i = 0; i < Layers; i++)
+            on[i].assign(n, V{}), in[i].assign(n, V{});
+        color.assign(n, V{}), facing.assign(n, V{}), far.assign(n, 0), canvas.assign(n, 0), near.assign(n, 0);
+    }
+    void mean(int k, int many)                  /* of so many samples */
+    {
+        const float one = 1 / (float)std::max(1, many);
+        for (int i = 0; i < Layers; i++)
+            on[i][k] = on[i][k] * one, in[i][k] = in[i][k] * one;
+        color[k] = color[k] * one, facing[k] = facing[k] * one, far[k] *= one, canvas[k] *= one, near[k] *= one;
+    }
 };
 
+/* What one ray from the eye brings back, that has met h (or nothing). */
+static void follow(Film &f, int k, V o, V d, Hit h, bool met, Rng &g)
+{
+    const float far = met ? h.t : 260;
+    {   /* the water on the way there */
+        const float reach = std::min(far, 60.f), t = reach * g();
+        Light l{};
+        const V p = o + d * t;
+        direct(p, nullptr, d, g, l, false);
+        const V k2 = through(t) * (kScatter * reach);
+        for (int i = 0; i < Layers; i++)
+            f.in[i][k] = f.in[i][k] + l.l[i] * k2 * (i == Sun ? kShafts : i == Screen ? kGlow : 1.f);
+        /* and the water itself: what is far off is lost in it */
+        const float lost = 1 - std::exp(-far * 0.012f);
+        f.in[Day][k] = f.in[Day][k] + water(0.6f * d.y + 0.2f) * lost;
+    }
+    if (!met) {
+        f.far[k] += far;
+        f.facing[k] = f.facing[k] + V{0, 1, 0};
+        if (s_seat)
+            f.in[Day][k] = f.in[Day][k] + overhead(o, d);
+        return;
+    }
+    V keep{1, 1, 1};
+    for (int bounce = 0; bounce < 4; bounce++) {
+        const Tri &t = s_tri[h.tri];
+        const V p = o + d * h.t;
+        V flat = unit(cross(t.e1, t.e2)), n = unit(t.na * (1 - h.u - h.v) + t.nb * h.u + t.nc * h.v);
+        if (dot(flat, d) > 0)
+            flat = flat * -1;
+        if (dot(n, flat) < 0)
+            n = n * -1;
+        if (bounce == 0 && t.m != Canvas && t.m != City && t.m != Silver && t.m != Ivory && t.m != Cloth && t.m != Shell && t.m < Fire) {      /* its grain */
+            const float s1 = t.m == Sand ? 5.f : 12.f, much = t.m == Sand ? 0.55f : t.m == Marble ? 0.22f : t.m == Velvet ? 0.10f : 0.035f, e = 0.25f / s1;
+            const auto at = [&](V q) { return fbm(q * s1, 4); };
+            const float v0 = at(p);
+            const V grad{(at(p + V{e, 0, 0}) - v0) / 0.25f, (at(p + V{0, e, 0}) - v0) / 0.25f, (at(p + V{0, 0, e}) - v0) / 0.25f};
+            n = unit(n - (grad - n * dot(grad, n)) * much);
+            if (dot(n, d) > -0.02f)
+                n = unit(n - d * (dot(n, d) + 0.05f));
+        }
+        Skin c = t.paint >= 0 ? on_paint(t, h.u, h.v) : skin(t.m, p, n, bounce == 0);
+        if (s_seat && t.m == Velvet && bounce == 0) {     /* near by it is seen what velvet does: dark from before, light along its folds */
+            const float e = 1 - std::fabs(dot(n, d));
+            c.color = c.color * ((0.30f + 0.95f * e * e) * (0.80f + 0.40f * fbm(p * 5.f, 3))) + V{0.30f, 0.050f, 0.075f} * (0.55f * std::pow(e, 5.f));
+        }
+        if (bounce == 0) {
+            const V w = through(h.t);
+            f.color[k] = f.color[k] + c.color * w;
+            f.facing[k] = f.facing[k] + n;
+            f.far[k] += h.t;
+            f.near[k] += t.near;
+            if (t.m == Canvas) {        /* how much of the picture gets through what is on it */
+                const float a = fbm({p.x * 0.8f, p.y * 0.8f, 2}, 5), run = fbm({p.x * 2.2f, p.y * 0.16f, 8}, 4), low = smooth(1.6f, 0.0f, p.y - kScreen0);
+                f.canvas[k] += clamp01(1 - 0.55f * smooth(0.52f, 0.72f, a) - 0.40f * smooth(0.55f, 0.78f, run) - 0.40f * low * fbm({p.x * 1.6f, p.y * 1.6f, 4}, 4));
+            }
+            const float rim = std::pow(1 - std::fabs(dot(n, d)), 2.f);
+            if (t.m == Bulb)
+                f.in[Lamps][k] = f.in[Lamps][k] + kLampLight[1] * w * 9;
+            else if (t.m == Fire)       /* (it shimmers, as if there were flames in it) */
+                f.in[Lamps][k] = f.in[Lamps][k] + V{1.0f, 0.36f, 0.11f} * w * (2.2f + 4.6f * std::pow(fbm(V{p.x * 1.7f, p.y * 1.1f, p.z * 1.7f}, 3), 2.f) + 1.2f * rim);
+            else if (t.m == Lit || t.m == LitB)
+                f.in[t.m == Lit ? Lamps : Glows][k] = f.in[t.m == Lit ? Lamps : Glows][k] + kLampLight[t.m == Lit ? 0 : 2] * w * 9.f;
+            else if (t.m >= Glow && t.m <= GlowP)
+                f.in[Glows][k] = f.in[Glows][k] + kLampLight[2 + t.m - Glow] * w * (1.1f + 1.6f * rim);
+        } else {
+            keep = keep * c.color * through(h.t);
+        }
+        Light l{};
+        direct(p + flat * 1e-3f, &n, d, g, l, true, c.shine);
+        for (int i = 0; i < Layers; i++) {
+            V add = l.l[i] * keep;
+            if (bounce) {               /* no single one is let to be a spark */
+                const float m = std::max(add.x, std::max(add.y, add.z));
+                if (m > 2.5f)
+                    add = add * (2.5f / m);
+            }
+            f.on[i][k] = f.on[i][k] + add;
+        }
+        if (bounce == 3)
+            break;
+        /* on, anywhere above it; off gold, mostly the way a mirror would */
+        V way;
+        if (g() < c.shine) {
+            const V r = d - n * (2 * dot(d, n));
+            way = unit(r + V{g() - 0.5f, g() - 0.5f, g() - 0.5f} * 0.42f);
+        } else {
+            const float a = 2 * kPi * g(), r2 = g(), r = std::sqrt(r2);
+            const V b = unit(std::fabs(n.x) > 0.9f ? cross(n, V{0, 1, 0}) : cross(n, V{1, 0, 0})), e = cross(n, b);
+            way = b * (r * std::cos(a)) + e * (r * std::sin(a)) + n * std::sqrt(1 - r2);
+        }
+        if (dot(way, flat) <= 0.01f)
+            break;
+        o = p + flat * 2e-3f, d = way;
+        h = Hit();
+        if (!cast(o, d, h, false))
+            break;
+    }
+}
+
+#ifndef JELLY5_SEAT
 static int s_only[4] = {0, 0, 1 << 20, 1 << 20};
 static void shoot(Film &f, int x, int y, int samples)
 {
@@ -1697,104 +1861,14 @@ static void shoot(Film &f, int x, int y, int samples)
     const V look = unit(V{0, s_eye.y + 30 * std::tan(kUp * kPi / 180), s_eye.z + 30} - s_eye), right = unit(cross(V{0, 1, 0}, look)), up = cross(look, right);
     for (int s = 0; s < samples; s++) {
         const float px = ((float)x + g()) / (float)f.w * 2 - 1, py = 1 - ((float)y + g()) / (float)f.h * 2;
-        V o = s_eye, d = unit(look + right * (px * half) + up * (py * half * aspect));
+        const V d = unit(look + right * (px * half) + up * (py * half * aspect));
         Hit h;
-        const bool met = cast(o, d, h, false);
-        const float far = met ? h.t : 260;
-        {   /* the water on the way there */
-            const float reach = std::min(far, 60.f), t = reach * g();
-            Light l{};
-            const V p = o + d * t;
-            direct(p, nullptr, d, g, l, false);
-            const V k2 = through(t) * (kScatter * reach);
-            for (int i = 0; i < Layers; i++)
-                f.in[i][k] = f.in[i][k] + l.l[i] * k2 * (i == Sun ? kShafts : i == Screen ? kGlow : 1.f);
-            /* and the water itself: what is far off is lost in it */
-            const float lost = 1 - std::exp(-far * 0.012f);
-            f.in[Day][k] = f.in[Day][k] + water(0.6f * d.y + 0.2f) * lost;
-        }
-        if (!met) {
-            f.far[k] += far;
-            f.facing[k] = f.facing[k] + V{0, 1, 0};
-            continue;
-        }
-        V keep{1, 1, 1};
-        for (int bounce = 0; bounce < 4; bounce++) {
-            const Tri &t = s_tri[h.tri];
-            const V p = o + d * h.t;
-            V flat = unit(cross(t.e1, t.e2)), n = unit(t.na * (1 - h.u - h.v) + t.nb * h.u + t.nc * h.v);
-            if (dot(flat, d) > 0)
-                flat = flat * -1;
-            if (dot(n, flat) < 0)
-                n = n * -1;
-            if (bounce == 0 && t.m != Canvas && t.m != City && t.m != Silver && t.m != Ivory && t.m != Cloth && t.m != Shell && t.m < Fire) {      /* its grain */
-                const float s1 = t.m == Sand ? 5.f : 12.f, much = t.m == Sand ? 0.55f : t.m == Marble ? 0.22f : t.m == Velvet ? 0.10f : 0.035f, e = 0.25f / s1;
-                const auto at = [&](V q) { return fbm(q * s1, 4); };
-                const float v0 = at(p);
-                const V grad{(at(p + V{e, 0, 0}) - v0) / 0.25f, (at(p + V{0, e, 0}) - v0) / 0.25f, (at(p + V{0, 0, e}) - v0) / 0.25f};
-                n = unit(n - (grad - n * dot(grad, n)) * much);
-                if (dot(n, d) > -0.02f)
-                    n = unit(n - d * (dot(n, d) + 0.05f));
-            }
-            const Skin c = t.paint >= 0 ? on_paint(t, h.u, h.v) : skin(t.m, p, n, bounce == 0);
-            if (bounce == 0) {
-                const V w = through(h.t);
-                f.color[k] = f.color[k] + c.color * w;
-                f.facing[k] = f.facing[k] + n;
-                f.far[k] += h.t;
-                f.near[k] += t.near;
-                if (t.m == Canvas) {        /* how much of the picture gets through what is on it */
-                    const float a = fbm({p.x * 0.8f, p.y * 0.8f, 2}, 5), run = fbm({p.x * 2.2f, p.y * 0.16f, 8}, 4), low = smooth(1.6f, 0.0f, p.y - kScreen0);
-                    f.canvas[k] += clamp01(1 - 0.55f * smooth(0.52f, 0.72f, a) - 0.40f * smooth(0.55f, 0.78f, run) - 0.40f * low * fbm({p.x * 1.6f, p.y * 1.6f, 4}, 4));
-                }
-                const float rim = std::pow(1 - std::fabs(dot(n, d)), 2.f);
-                if (t.m == Bulb)
-                    f.in[Lamps][k] = f.in[Lamps][k] + kLampLight[1] * w * 9;
-                else if (t.m == Fire)       /* (it shimmers, as if there were flames in it) */
-                    f.in[Lamps][k] = f.in[Lamps][k] + V{1.0f, 0.36f, 0.11f} * w * (2.2f + 4.6f * std::pow(fbm(V{p.x * 1.7f, p.y * 1.1f, p.z * 1.7f}, 3), 2.f) + 1.2f * rim);
-                else if (t.m == Lit || t.m == LitB)
-                    f.in[t.m == Lit ? Lamps : Glows][k] = f.in[t.m == Lit ? Lamps : Glows][k] + kLampLight[t.m == Lit ? 0 : 2] * w * 9.f;
-                else if (t.m >= Glow && t.m <= GlowP)
-                    f.in[Glows][k] = f.in[Glows][k] + kLampLight[2 + t.m - Glow] * w * (1.1f + 1.6f * rim);
-            } else {
-                keep = keep * c.color * through(h.t);
-            }
-            Light l{};
-            direct(p + flat * 1e-3f, &n, d, g, l, true, c.shine);
-            for (int i = 0; i < Layers; i++) {
-                V add = l.l[i] * keep;
-                if (bounce) {               /* no single one is let to be a spark */
-                    const float m = std::max(add.x, std::max(add.y, add.z));
-                    if (m > 2.5f)
-                        add = add * (2.5f / m);
-                }
-                f.on[i][k] = f.on[i][k] + add;
-            }
-            if (bounce == 3)
-                break;
-            /* on, anywhere above it; off gold, mostly the way a mirror would */
-            V way;
-            if (g() < c.shine) {
-                const V r = d - n * (2 * dot(d, n));
-                way = unit(r + V{g() - 0.5f, g() - 0.5f, g() - 0.5f} * 0.42f);
-            } else {
-                const float a = 2 * kPi * g(), r2 = g(), r = std::sqrt(r2);
-                const V b = unit(std::fabs(n.x) > 0.9f ? cross(n, V{0, 1, 0}) : cross(n, V{1, 0, 0})), e = cross(n, b);
-                way = b * (r * std::cos(a)) + e * (r * std::sin(a)) + n * std::sqrt(1 - r2);
-            }
-            if (dot(way, flat) <= 0.01f)
-                break;
-            o = p + flat * 2e-3f, d = way;
-            h = Hit();
-            if (!cast(o, d, h, false))
-                break;
-        }
+        const bool met = cast(s_eye, d, h, false);
+        follow(f, k, s_eye, d, h, met, g);
     }
-    const float one = 1 / (float)samples;
-    for (int i = 0; i < Layers; i++)
-        f.on[i][k] = f.on[i][k] * one, f.in[i][k] = f.in[i][k] * one;
-    f.color[k] = f.color[k] * one, f.facing[k] = f.facing[k] * one, f.far[k] *= one, f.canvas[k] *= one, f.near[k] *= one;
+    f.mean(k, samples);
 }
+#endif
 
 static void pfm(const std::string &name, int w, int h, const std::vector<V> &p)
 {
@@ -1805,6 +1879,54 @@ static void pfm(const std::string &name, int w, int h, const std::vector<V> &p)
     std::fclose(f);
 }
 
+/* What is painted there, and then all of it. */
+static bool made(const char *painted)
+{
+    static const char *const paint[Paints] = {"beam", "gable", "floor", "vase", "key", "goldkey", "leaves"};
+    for (int i = 0; i < Paints; i++)
+        if (!load(std::string(painted) + "/" + paint[i] + ".ppm", s_paint[i])) {
+            std::fprintf(stderr, "no %s.ppm there: attic.py makes it\n", paint[i]);
+            return false;
+        }
+    build();
+    return true;
+}
+static void sorted()
+{
+    s_node.reserve(s_tri.size() * 2 + 2);
+    s_node.resize(1);
+    split(0, 0, (int)s_tri.size());
+    std::fprintf(stderr, "%zu triangles, %zu nodes, %zu lamps\n", s_tri.size(), s_node.size(), s_lamp.size());
+}
+static void rows_of(int h, const std::function<void(int)> &row)
+{
+    std::atomic<int> next{0};
+    std::vector<std::thread> t;
+    for (unsigned i = 0; i < std::max(1u, std::thread::hardware_concurrency()); i++)
+        t.emplace_back([&] {
+            for (int y; (y = next++) < h;) {
+                row(y);
+                if (y % 60 == 0)
+                    std::fprintf(stderr, "row %d of %d\n", y, h);
+            }
+        });
+    for (std::thread &e : t)
+        e.join();
+}
+static const char *const kLayerName[Layers] = {"day", "sun", "screen", "lamps", "glows"};
+static void write(const Film &f, const std::string &out)
+{
+    for (int i = 0; i < Layers; i++)
+        pfm(out + "-" + kLayerName[i] + "-on.pfm", f.w, f.h, f.on[i]), pfm(out + "-" + kLayerName[i] + "-in.pfm", f.w, f.h, f.in[i]);
+    pfm(out + "-color.pfm", f.w, f.h, f.color);
+    pfm(out + "-facing.pfm", f.w, f.h, f.facing);
+    std::vector<V> rest(f.far.size());
+    for (size_t i = 0; i < rest.size(); i++)
+        rest[i] = {f.far[i], f.canvas[i], f.near[i]};
+    pfm(out + "-rest.pfm", f.w, f.h, rest);
+}
+
+#ifndef JELLY5_SEAT
 int main(int argc, char **argv)
 {
     if (argc < 6)
@@ -1813,46 +1935,17 @@ int main(int argc, char **argv)
         for (int i = 0; i < 4; i++)
             s_only[i] = std::atoi(argv[6 + i]);
     Film f;
-    f.w = std::atoi(argv[1]), f.h = std::atoi(argv[2]);
     const int samples = std::atoi(argv[3]);
     const std::string out = argv[4];
-    static const char *const paint[Paints] = {"beam", "gable", "floor", "vase", "key", "goldkey", "leaves"};
-    for (int i = 0; i < Paints; i++)
-        if (!load(std::string(argv[5]) + "/" + paint[i] + ".ppm", s_paint[i])) {
-            std::fprintf(stderr, "no %s.ppm there: attic.py makes it\n", paint[i]);
-            return 1;
-        }
-    build();
-    s_node.reserve(s_tri.size() * 2 + 2);
-    s_node.resize(1);
-    split(0, 0, (int)s_tri.size());
-    std::fprintf(stderr, "%zu triangles, %zu nodes, %zu lamps\n", s_tri.size(), s_node.size(), s_lamp.size());
-    const size_t n = (size_t)f.w * f.h;
-    for (int i = 0; i < Layers; i++)
-        f.on[i].resize(n), f.in[i].resize(n);
-    f.color.resize(n), f.facing.resize(n), f.far.resize(n), f.canvas.resize(n), f.near.resize(n);
-    std::atomic<int> next{0};
-    std::vector<std::thread> t;
-    for (unsigned i = 0; i < std::max(1u, std::thread::hardware_concurrency()); i++)
-        t.emplace_back([&] {
-            for (int y; (y = next++) < f.h;) {
-                for (int x = 0; x < f.w; x++)
-                    shoot(f, x, y, samples);
-                if (y % 60 == 0)
-                    std::fprintf(stderr, "row %d of %d\n", y, f.h);
-            }
-        });
-    for (std::thread &e : t)
-        e.join();
-    static const char *const name[Layers] = {"day", "sun", "screen", "lamps", "glows"};
-    for (int i = 0; i < Layers; i++)
-        pfm(out + "-" + name[i] + "-on.pfm", f.w, f.h, f.on[i]), pfm(out + "-" + name[i] + "-in.pfm", f.w, f.h, f.in[i]);
-    pfm(out + "-color.pfm", f.w, f.h, f.color);
-    pfm(out + "-facing.pfm", f.w, f.h, f.facing);
-    std::vector<V> rest(n);
-    for (size_t i = 0; i < n; i++)
-        rest[i] = {f.far[i], f.canvas[i], f.near[i]};
-    pfm(out + "-rest.pfm", f.w, f.h, rest);
+    if (!made(argv[5]))
+        return 1;
+    sorted();
+    f.size(std::atoi(argv[1]), std::atoi(argv[2]));
+    rows_of(f.h, [&](int y) {
+        for (int x = 0; x < f.w; x++)
+            shoot(f, x, y, samples);
+    });
+    write(f, out);
     /* where things are on the picture, of 1920 by 1080: the screen's corners, the lamps */
     FILE *o = std::fopen((out + ".txt").c_str(), "w");
     const float half = std::tan(kWide * kPi / 180), aspect = 9.f / 16;
@@ -1871,3 +1964,4 @@ int main(int argc, char **argv)
         std::fprintf(o, "%s %.1f %.1f %.2f\n", m.first.c_str(), at(m.second).x, at(m.second).y, at(m.second).z);
     std::fclose(o);
 }
+#endif

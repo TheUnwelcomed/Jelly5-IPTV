@@ -53,6 +53,8 @@ $(shell mkdir -p $(OBJDIR); echo '$(CFLAGS) | $(CXXFLAGS)' | cmp -s - $(FLAGS_ST
 # Fonts, icons and artwork are .incbin'd into ui_assets.o (scripts/gen_assets.py).
 -include build-assets.mk
 $(OBJDIR)/src/ui_assets.o: $(ASSET_FILES)
+# Jelly5-IPTV, JELLY5_CINEMA_V1, JELLY5_HALL_V1: the painted places
+$(OBJDIR)/src/ui_assets.o: $(wildcard assets/cinema/*.jpg assets/cinema/hall/*)
 
 objects: $(OBJS)
 

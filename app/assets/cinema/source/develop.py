@@ -180,4 +180,5 @@ def main():
         Image.fromarray((was * 255 + .5).astype('u1')).save(sys.argv[3])
 
 
-main()
+if __name__ == '__main__':
+    main()

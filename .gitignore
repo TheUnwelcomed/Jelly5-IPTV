@@ -1,4 +1,5 @@
 refs/
+__pycache__/
 toolchain/
 build/
 .DS_Store

@@ -113,3 +113,47 @@ ui_asset ui_asset_cinema(int which)
         a.data = from[which], a.size = (size_t)(to[which] - from[which]) - 1;
     return a;
 }
+
+/* Jelly5-IPTV, JELLY5_HALL_V1: the same place all round, for PS VR2; cut up by assets/cinema/source/pack_seat.py */
+#define HALL_BLOB(name, file) \
+    __asm__(".section .rodata\n.balign 16\n.global nuvio_blob_hall_" name "\nnuvio_blob_hall_" name ":\n.incbin \"assets/cinema/hall/" file "\"\n.byte 0\n.global nuvio_blob_hall_" name "_end\nnuvio_blob_hall_" name "_end:\n.previous\n")
+HALL_BLOB("map", "hall.bin");
+HALL_BLOB("base0", "base0.jpg");
+HALL_BLOB("base1", "base1.jpg");
+HALL_BLOB("base2", "base2.jpg");
+HALL_BLOB("base3", "base3.jpg");
+HALL_BLOB("base4", "base4.jpg");
+HALL_BLOB("lit0", "lit0.jpg");
+HALL_BLOB("lit1", "lit1.jpg");
+HALL_BLOB("lit2", "lit2.jpg");
+HALL_BLOB("lit3", "lit3.jpg");
+HALL_BLOB("lit4", "lit4.jpg");
+HALL_BLOB("mask0", "mask0.png");
+HALL_BLOB("mask1", "mask1.png");
+extern const uint8_t nuvio_blob_hall_map[], nuvio_blob_hall_map_end[], nuvio_blob_hall_base0[], nuvio_blob_hall_base0_end[],
+                     nuvio_blob_hall_base1[], nuvio_blob_hall_base1_end[], nuvio_blob_hall_base2[], nuvio_blob_hall_base2_end[],
+                     nuvio_blob_hall_base3[], nuvio_blob_hall_base3_end[], nuvio_blob_hall_base4[], nuvio_blob_hall_base4_end[],
+                     nuvio_blob_hall_lit0[], nuvio_blob_hall_lit0_end[], nuvio_blob_hall_lit1[], nuvio_blob_hall_lit1_end[],
+                     nuvio_blob_hall_lit2[], nuvio_blob_hall_lit2_end[], nuvio_blob_hall_lit3[], nuvio_blob_hall_lit3_end[],
+                     nuvio_blob_hall_lit4[], nuvio_blob_hall_lit4_end[], nuvio_blob_hall_mask0[], nuvio_blob_hall_mask0_end[],
+                     nuvio_blob_hall_mask1[], nuvio_blob_hall_mask1_end[];
+ui_asset ui_asset_hall(int kind, int which)
+{
+    static const uint8_t *const from[4][5] = {
+        {nuvio_blob_hall_map},
+        {nuvio_blob_hall_base0, nuvio_blob_hall_base1, nuvio_blob_hall_base2, nuvio_blob_hall_base3, nuvio_blob_hall_base4},
+        {nuvio_blob_hall_lit0, nuvio_blob_hall_lit1, nuvio_blob_hall_lit2, nuvio_blob_hall_lit3, nuvio_blob_hall_lit4},
+        {nuvio_blob_hall_mask0, nuvio_blob_hall_mask1},
+    };
+    static const uint8_t *const to[4][5] = {
+        {nuvio_blob_hall_map_end},
+        {nuvio_blob_hall_base0_end, nuvio_blob_hall_base1_end, nuvio_blob_hall_base2_end, nuvio_blob_hall_base3_end, nuvio_blob_hall_base4_end},
+        {nuvio_blob_hall_lit0_end, nuvio_blob_hall_lit1_end, nuvio_blob_hall_lit2_end, nuvio_blob_hall_lit3_end, nuvio_blob_hall_lit4_end},
+        {nuvio_blob_hall_mask0_end, nuvio_blob_hall_mask1_end},
+    };
+    static const int many[4] = {1, 5, 5, 2};
+    ui_asset a = {0, 0};
+    if (kind >= 0 && kind < 4 && which >= 0 && which < many[kind])
+        a.data = from[kind][which], a.size = (size_t)(to[kind][which] - from[kind][which]) - 1;
+    return a;
+}
